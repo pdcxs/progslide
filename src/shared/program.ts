@@ -1,0 +1,696 @@
+import {
+  type CommitFile,
+  type CommitSlide,
+  type AnimationDefaults,
+  type PauseMode,
+  type Slide,
+  type TerminalSlide,
+} from './types';
+import { PAUSE_MODE_LABEL } from './types';
+import { DEFAULT_ANIMATION_DEFAULTS } from './types';
+import { computeFileDiff, splitLines, type FileDiff } from './diff';
+import { detectFunctions, findEnclosingFunction, functionKey } from './functions';
+import { parseGeneratedPaths } from './tree';
+
+export interface DisplayLine {
+  id: string;
+  text: string;
+  kind: 'normal' | 'inserted' | 'removing';
+}
+
+export type CommitFilePhase = 'pending' | 'editing' | 'done';
+export type FileEventKind = 'created' | 'deleting' | 'renaming';
+
+export interface FileEventState {
+  index: number;
+  kind: FileEventKind;
+}
+
+export interface FocusHunk {
+  /** Zero-based hunk index and total hunk count for the active file. */
+  index: number;
+  total: number;
+  /** Rendered line-id ranges: old ids are o{oldIndex}, new ids are n{newIndex}. */
+  oldStart: number;
+  oldEnd: number;
+  newStart: number;
+  newEnd: number;
+}
+
+export interface FileSwitchState {
+  from: number;
+  to: number;
+}
+
+export interface CommitSnapshot {
+  kind: 'commit';
+  activeFileIndex: number;
+  lines: DisplayLine[];
+  fileStatuses: CommitFilePhase[];
+  treePaths: string[];
+  cursorLineId: string | null;
+  /** Current changed line to spotlight, scroll to and zoom into. */
+  focusLineId: string | null;
+  /** Short-lived file lifecycle card: created / deleting / renaming. */
+  fileEvent: FileEventState | null;
+  /** The hunk currently enlarged (only its lines are zoomed). */
+  focusHunk: FocusHunk | null;
+  /** Set during the animated switch from one file to the next. */
+  fileSwitch: FileSwitchState | null;
+}
+
+export interface TerminalSnapshot {
+  kind: 'terminal';
+  commandText: string;
+  outputCount: number;
+  generatedCount: number;
+}
+
+export interface StaticSnapshot {
+  kind: 'static';
+}
+
+export type SlideSnapshot = CommitSnapshot | TerminalSnapshot | StaticSnapshot;
+export type SlidePhase = 'ready' | 'playing' | 'paused' | 'waiting' | 'done';
+
+export type CommitAction =
+  | { type: 'start-file'; index: number }
+  | { type: 'instant-file'; index: number; lines: DisplayLine[] }
+  | { type: 'mark-remove'; index: number; count: number }
+  | { type: 'remove-lines'; index: number; count: number }
+  | { type: 'insert-line'; index: number; lineId: string }
+  | { type: 'type-char'; lineId: string; char: string }
+  | { type: 'complete-file'; index: number }
+  | { type: 'file-event'; index: number; kind: FileEventKind }
+  | { type: 'clear-file-event' }
+  | { type: 'focus-hunk'; hunk: FocusHunk }
+  | { type: 'clear-focus-hunk' }
+  | { type: 'clear-file-switch' }
+  | { type: 'finish-slide' };
+
+export type TerminalAction =
+  | { type: 'terminal-command-char'; char: string }
+  | { type: 'terminal-command-set'; text: string }
+  | { type: 'terminal-output-set'; count: number }
+  | { type: 'terminal-generated-set'; count: number };
+
+export type ProgramAction = CommitAction | TerminalAction;
+
+/** What caused a Space gate. Pause modes are user-selectable; transitions are built in. */
+export type GateKind = PauseMode | 'switch' | 'lifecycle';
+
+export interface ProgramStep {
+  /** Milliseconds at 1x speed. May be zero for immediate state changes. */
+  duration: number;
+  action?: ProgramAction;
+  label?: string;
+  /** A zero-duration gate: playback enters `waiting` until the user presses Space. */
+  waitForUser?: boolean;
+  waitKind?: GateKind;
+  waitLabel?: string;
+}
+
+export interface SlideProgram {
+  slideId: string;
+  kind: Slide['kind'];
+  steps: ProgramStep[];
+  totalMs: number;
+  initial: SlideSnapshot;
+  final: SlideSnapshot;
+}
+
+export function includedFiles(slide: CommitSlide): CommitFile[] {
+  return slide.files.filter((f) => f.included);
+}
+
+export function baseName(path: string): string {
+  return path.split('/').pop() || path;
+}
+
+export function resolveFileMode(slide: CommitSlide, file: CommitFile): 'typing' | 'instant' {
+  if (file.mode === 'typing' || file.mode === 'instant') return file.mode;
+  if (slide.typingMode === 'typing' || slide.typingMode === 'instant') return slide.typingMode;
+  return file.status === 'added' ? 'instant' : 'typing';
+}
+
+/** Effective typing speed: per-slide override, or the project-wide unified value. */
+export function resolveTypingSpeed(
+  slide: Pick<CommitSlide | TerminalSlide, 'typingSpeed'>,
+  defaults: AnimationDefaults = DEFAULT_ANIMATION_DEFAULTS,
+): number {
+  return typeof slide.typingSpeed === 'number' && Number.isFinite(slide.typingSpeed)
+    ? slide.typingSpeed
+    : defaults.typingSpeed;
+}
+
+/** Effective hunk magnification: per-slide override, or the project-wide unified value. */
+export function resolveZoomScale(
+  slide: Pick<CommitSlide, 'zoomScale'>,
+  defaults: AnimationDefaults = DEFAULT_ANIMATION_DEFAULTS,
+): number {
+  return typeof slide.zoomScale === 'number' && Number.isFinite(slide.zoomScale)
+    ? slide.zoomScale
+    : defaults.zoomScale;
+}
+
+export function oldDisplayLines(file: CommitFile): DisplayLine[] {
+  return splitLines(file.oldContent).map((text, i) => ({ id: `o${i}`, text, kind: 'normal' }));
+}
+
+export function finalDisplayLines(file: CommitFile, diff?: FileDiff): DisplayLine[] {
+  const d = diff ?? computeFileDiff(file.oldContent, file.newContent);
+  return splitLines(file.newContent).map((text, i) => ({
+    id: `n${i}`,
+    text,
+    kind: d.addedNewLines.has(i) ? 'inserted' : 'normal',
+  }));
+}
+
+/** Snapshot shown before the first action of a commit slide. */
+export function initialCommitSnapshot(slide: CommitSlide): CommitSnapshot {
+  const files = includedFiles(slide);
+  if (files.length === 0) {
+    return {
+      kind: 'commit',
+      activeFileIndex: -1,
+      lines: [],
+      fileStatuses: [],
+      treePaths: [...slide.treeAfter],
+      cursorLineId: null,
+      focusLineId: null,
+      fileEvent: null,
+      focusHunk: null,
+      fileSwitch: null,
+    };
+  }
+  const first = files[0];
+  const tree = [...slide.treeBefore];
+  return {
+    kind: 'commit',
+    activeFileIndex: 0,
+    lines: oldDisplayLines(first),
+    fileStatuses: files.map((_, i) => (i === 0 ? 'editing' : 'pending')),
+    treePaths: tree,
+    cursorLineId: null,
+    focusLineId: null,
+    fileEvent: null,
+    focusHunk: null,
+    fileSwitch: null,
+  };
+}
+
+/** The state a commit slide reaches when its animation completes. */
+export function finalCommitSnapshot(slide: CommitSlide): CommitSnapshot {
+  const files = includedFiles(slide);
+  if (files.length === 0) return initialCommitSnapshot(slide);
+  const last = files.length - 1;
+  return {
+    kind: 'commit',
+    activeFileIndex: last,
+    lines: finalDisplayLines(files[last]),
+    fileStatuses: files.map(() => 'done'),
+    treePaths: [...slide.treeAfter],
+    cursorLineId: null,
+    focusLineId: null,
+    fileEvent: null,
+    focusHunk: null,
+    fileSwitch: null,
+  };
+}
+
+function applyCommitAction(slide: CommitSlide, state: CommitSnapshot, action: CommitAction): CommitSnapshot {
+  const files = includedFiles(slide);
+  switch (action.type) {
+    case 'start-file': {
+      const file = files[action.index];
+      if (!file) return state;
+      const statuses = state.fileStatuses.slice();
+      statuses[action.index] = 'editing';
+      return {
+        kind: 'commit',
+        activeFileIndex: action.index,
+        lines: oldDisplayLines(file),
+        fileStatuses: statuses,
+        treePaths: state.treePaths,
+        cursorLineId: null,
+        focusLineId: null,
+        fileEvent: null,
+        focusHunk: null,
+        fileSwitch:
+          state.activeFileIndex >= 0 && state.activeFileIndex !== action.index
+            ? { from: state.activeFileIndex, to: action.index }
+            : null,
+      };
+    }
+    case 'instant-file':
+      return { ...state, lines: action.lines, cursorLineId: null, focusLineId: null, focusHunk: null };
+    case 'mark-remove': {
+      const lines = state.lines.slice();
+      for (let i = action.index; i < action.index + action.count && i < lines.length; i++) {
+        lines[i] = { ...lines[i], kind: 'removing' };
+      }
+      return { ...state, lines, cursorLineId: null, focusLineId: lines[action.index]?.id ?? null };
+    }
+    case 'remove-lines': {
+      const lines = state.lines.slice();
+      lines.splice(action.index, action.count);
+      const nextIndex = Math.min(action.index, lines.length - 1);
+      return { ...state, lines, cursorLineId: null, focusLineId: nextIndex >= 0 ? lines[nextIndex]?.id ?? null : null };
+    }
+    case 'insert-line': {
+      const lines = state.lines.slice();
+      lines.splice(action.index, 0, { id: action.lineId, text: '', kind: 'inserted' });
+      return { ...state, lines, cursorLineId: action.lineId, focusLineId: action.lineId };
+    }
+    case 'type-char': {
+      const lines = state.lines.slice();
+      const at = lines.findIndex((l) => l.id === action.lineId);
+      if (at >= 0) lines[at] = { ...lines[at], text: lines[at].text + action.char };
+      return { ...state, lines, cursorLineId: action.lineId, focusLineId: action.lineId };
+    }
+    case 'complete-file': {
+      const file = files[action.index];
+      if (!file) return state;
+      const statuses = state.fileStatuses.slice();
+      statuses[action.index] = 'done';
+      let tree = state.treePaths.slice();
+      if (file.status === 'deleted') tree = tree.filter((p) => p !== file.oldPath && p !== file.path);
+      if (file.status === 'renamed') tree = tree.filter((p) => p !== file.oldPath);
+      if (file.status === 'added' || file.status === 'renamed') {
+        if (!tree.includes(file.path)) tree.push(file.path);
+      }
+      return {
+        ...state,
+        fileStatuses: statuses,
+        treePaths: tree,
+        cursorLineId: null,
+        focusLineId: null,
+        fileEvent: null,
+        focusHunk: null,
+        fileSwitch: null,
+      };
+    }
+    case 'file-event': {
+      const file = files[action.index];
+      if (!file) return state;
+      let tree = state.treePaths;
+      if (action.kind === 'created' && !tree.includes(file.path)) tree = [...tree, file.path];
+      return { ...state, treePaths: tree, fileEvent: { index: action.index, kind: action.kind } };
+    }
+    case 'clear-file-event':
+      return { ...state, fileEvent: null };
+    case 'focus-hunk':
+      return { ...state, focusHunk: action.hunk, focusLineId: null, cursorLineId: null };
+    case 'clear-focus-hunk':
+      return { ...state, focusHunk: null, focusLineId: null, cursorLineId: null };
+    case 'clear-file-switch':
+      return { ...state, fileSwitch: null };
+    case 'finish-slide':
+      return {
+        ...state,
+        fileStatuses: state.fileStatuses.map(() => 'done'),
+        treePaths: [...slide.treeAfter],
+        cursorLineId: null,
+        focusLineId: null,
+        fileEvent: null,
+        focusHunk: null,
+        fileSwitch: null,
+      };
+  }
+}
+
+function applyTerminalAction(state: TerminalSnapshot, action: TerminalAction): TerminalSnapshot {
+  switch (action.type) {
+    case 'terminal-command-char':
+      return { ...state, commandText: state.commandText + action.char };
+    case 'terminal-command-set':
+      return { ...state, commandText: action.text };
+    case 'terminal-output-set':
+      return { ...state, outputCount: action.count };
+    case 'terminal-generated-set':
+      return { ...state, generatedCount: action.count };
+  }
+}
+
+export function applyProgramAction(
+  slide: Slide,
+  snapshot: SlideSnapshot,
+  action: ProgramAction,
+): SlideSnapshot {
+  if (slide.kind === 'commit' && snapshot.kind === 'commit') {
+    return applyCommitAction(slide, snapshot, action as CommitAction);
+  }
+  if (slide.kind === 'terminal' && snapshot.kind === 'terminal') {
+    return applyTerminalAction(snapshot, action as TerminalAction);
+  }
+  return snapshot;
+}
+
+export function splitOutputLines(output: string): string[] {
+  const normalized = output.replace(/\r\n?/g, '\n');
+  if (normalized === '') return [];
+  const lines = normalized.split('\n');
+  if (lines[lines.length - 1] === '') lines.pop();
+  return lines;
+}
+
+/**
+ * For function pauses: an inserted line closes a pause boundary when it is the
+ * last changed line of the function it belongs to. Top-level changes pause at
+ * the end of their change run (blank glue lines do not add an extra pause).
+ */
+export function functionPauseLines(diff: FileDiff, newLines: string[], language: string): Set<number> {
+  const spans = detectFunctions(newLines, language);
+  const inserted: Array<{ line: number; key: string; text: string }> = [];
+  for (const block of diff.blocks) {
+    for (let i = 0; i < block.inserted.length; i++) {
+      const line = block.newStart + i;
+      const fn = findEnclosingFunction(spans, line);
+      inserted.push({
+        line,
+        key: fn ? functionKey(fn) : `top:${block.index}`,
+        text: newLines[line] ?? '',
+      });
+    }
+  }
+  const out = new Set<number>();
+  for (let i = 0; i < inserted.length; i++) {
+    const cur = inserted[i];
+    const next = inserted[i + 1];
+    if (next && next.key === cur.key) continue;
+    if (cur.key.startsWith('fn:') || cur.text.trim() !== '') out.add(cur.line);
+  }
+  return out;
+}
+
+export function buildCommitProgram(
+  slide: CommitSlide,
+  defaults: AnimationDefaults = DEFAULT_ANIMATION_DEFAULTS,
+): SlideProgram {
+  const files = includedFiles(slide);
+  const steps: ProgramStep[] = [];
+  const initial = initialCommitSnapshot(slide);
+  const charMs = 1000 / Math.max(2, resolveTypingSpeed(slide, defaults));
+  const lensOn = slide.focusLens !== false;
+  const addWait = (kind: PauseMode) => {
+    steps.push({
+      duration: 0,
+      waitForUser: true,
+      waitKind: kind,
+      waitLabel: PAUSE_MODE_LABEL[kind],
+      label: `等待确认 · ${PAUSE_MODE_LABEL[kind]}`,
+    });
+  };
+  const addTransitionGate = (kind: 'switch' | 'lifecycle', waitLabel: string) => {
+    steps.push({
+      duration: 0,
+      waitForUser: true,
+      waitKind: kind,
+      waitLabel,
+      label: `等待确认 · ${waitLabel}`,
+    });
+  };
+  const lastStepIsGate = () => steps.length > 0 && steps[steps.length - 1].waitForUser === true;
+
+  if (files.length === 0) {
+    steps.push({ duration: 0, action: { type: 'finish-slide' } });
+    return {
+      slideId: slide.id,
+      kind: 'commit',
+      steps,
+      totalMs: 0,
+      initial,
+      final: finalCommitSnapshot(slide),
+    };
+  }
+
+  steps.push({ duration: 520, label: '查看初始状态' });
+
+  for (let fi = 0; fi < files.length; fi++) {
+    const file = files[fi];
+    if (fi > 0) {
+      // A file breakpoint already gated the completed previous file (its next
+      // action is this switch), so do not stack two waits on the same state.
+      if (!lastStepIsGate()) addTransitionGate('switch', '切换文件');
+      steps.push({ duration: 420, action: { type: 'start-file', index: fi }, label: `切换文件 · ${baseName(file.path)}` });
+      steps.push({ duration: 0, action: { type: 'clear-file-switch' } });
+    }
+    const mode = resolveFileMode(slide, file);
+    const diff = computeFileDiff(file.oldContent, file.newContent);
+    const newLines = splitLines(file.newContent);
+    const eventKind = file.status === 'added' ? 'created' : file.status === 'deleted' ? 'deleting' : file.status === 'renamed' ? 'renaming' : null;
+    if (eventKind) {
+      const eventDuration = eventKind === 'created' ? 640 : eventKind === 'deleting' ? 680 : 640;
+      const eventLabel =
+        eventKind === 'created' ? '新建文件' : eventKind === 'deleting' ? '删除文件' : '重命名文件';
+      // The first animation of the slide is already covered by the page-start
+      // Space gate; every later lifecycle card gets its own built-in gate.
+      if (fi > 0) addTransitionGate('lifecycle', eventLabel);
+      steps.push({
+        duration: eventDuration,
+        action: { type: 'file-event', index: fi, kind: eventKind },
+        label: `${eventLabel} · ${baseName(file.path)}`,
+      });
+      steps.push({ duration: 0, action: { type: 'clear-file-event' } });
+    }
+
+    if (mode === 'instant') {
+      steps.push({
+        duration: 280,
+        action: { type: 'instant-file', index: fi, lines: finalDisplayLines(file, diff) },
+        label: `整块显示 ${baseName(file.path)}`,
+      });
+    } else if (diff.blocks.length === 0) {
+      steps.push({ duration: 480, label: '内容未变' });
+    } else {
+      const fnPause = slide.pauseMode === 'function' ? functionPauseLines(diff, newLines, file.language) : new Set<number>();
+      const hunkLastBlock = new Map<number, number>();
+      for (const h of diff.hunks) hunkLastBlock.set(h.index, h.blockIndexes[h.blockIndexes.length - 1]);
+
+      let shift = 0;
+      let activeHunkIndex = -1;
+      for (const block of diff.blocks) {
+        if (lensOn && activeHunkIndex !== block.hunkIndex) {
+          const hunk = diff.hunks[block.hunkIndex];
+          steps.push({
+            duration: 0,
+            action: {
+              type: 'focus-hunk',
+              hunk: {
+                index: hunk.index,
+                total: diff.hunks.length,
+                oldStart: hunk.oldStart,
+                oldEnd: hunk.oldEnd,
+                newStart: hunk.newStart,
+                newEnd: hunk.newEnd,
+              },
+            },
+            label: `聚焦 Hunk ${hunk.index + 1}/${diff.hunks.length}`,
+          });
+          steps.push({ duration: 340, label: `放大 Hunk ${hunk.index + 1}/${diff.hunks.length}` });
+          activeHunkIndex = block.hunkIndex;
+        }
+        const at = block.oldStart + shift;
+        if (block.deleted.length > 0) {
+          steps.push({
+            duration: 170,
+            action: { type: 'mark-remove', index: at, count: block.deleted.length },
+            label: '标记待删除的代码',
+          });
+          steps.push({
+            duration: 170,
+            action: { type: 'remove-lines', index: at, count: block.deleted.length },
+            label: '删除旧代码',
+          });
+          shift -= block.deleted.length;
+        }
+
+        for (let li = 0; li < block.inserted.length; li++) {
+          const newLineIndex = block.newStart + li;
+          const lineId = `n${newLineIndex}`;
+          steps.push({
+            duration: 0,
+            action: { type: 'insert-line', index: at + li, lineId },
+            label: '新的一行',
+          });
+          const chars = Array.from(block.inserted[li]);
+          for (const char of chars) {
+            steps.push({ duration: charMs, action: { type: 'type-char', lineId, char } });
+          }
+          if (chars.length === 0) steps.push({ duration: 55, label: '空行' });
+          if (slide.pauseMode === 'line') addWait('line');
+          else if (slide.pauseMode === 'function' && fnPause.has(newLineIndex)) addWait('function');
+        }
+        shift += block.inserted.length;
+
+        const isLastInHunk = hunkLastBlock.get(block.hunkIndex) === block.index;
+        if (isLastInHunk && slide.pauseMode === 'hunk') {
+          addWait('hunk');
+        } else if (
+          (slide.pauseMode === 'line' || slide.pauseMode === 'function') &&
+          block.inserted.length === 0 &&
+          block.deleted.length > 0
+        ) {
+          addWait(slide.pauseMode);
+        }
+        if (isLastInHunk) {
+          if (lensOn) {
+            steps.push({ duration: 0, action: { type: 'clear-focus-hunk' }, label: '还原 Hunk 大小' });
+            steps.push({ duration: 300, label: '缩小 Hunk' });
+          }
+          activeHunkIndex = -1;
+        }
+      }
+    }
+
+    steps.push({ duration: 240, action: { type: 'complete-file', index: fi }, label: `完成 ${baseName(file.path)}` });
+    if (slide.pauseMode === 'file') addWait('file');
+  }
+
+  steps.push({ duration: 200, label: '完成本页' });
+  steps.push({ duration: 0, action: { type: 'finish-slide' } });
+  return {
+    slideId: slide.id,
+    kind: 'commit',
+    steps,
+    totalMs: steps.reduce((sum, s) => sum + s.duration, 0),
+    initial,
+    final: finalCommitSnapshot(slide),
+  };
+}
+
+export function buildTerminalProgram(
+  slide: TerminalSlide,
+  defaults: AnimationDefaults = DEFAULT_ANIMATION_DEFAULTS,
+): SlideProgram {
+  const steps: ProgramStep[] = [];
+  const initial: TerminalSnapshot = {
+    kind: 'terminal',
+    commandText: '',
+    outputCount: 0,
+    generatedCount: 0,
+  };
+  const outputLines = splitOutputLines(slide.output);
+  const generated = parseGeneratedPaths(slide.generatedFiles);
+  const charMs = 1000 / Math.max(2, resolveTypingSpeed(slide, defaults));
+  steps.push({ duration: 420, label: '准备终端' });
+  if (slide.command.length > 0) {
+    if (slide.commandMode === 'typing') {
+      for (const char of Array.from(slide.command)) {
+        steps.push({ duration: charMs, action: { type: 'terminal-command-char', char } });
+      }
+    } else {
+      steps.push({
+        duration: 280,
+        action: { type: 'terminal-command-set', text: slide.command },
+        label: '整块显示命令',
+      });
+    }
+  }
+  steps.push({ duration: 320, label: '等待命令执行' });
+  if (slide.outputMode === 'instant' || outputLines.length <= 1) {
+    if (outputLines.length > 0) {
+      steps.push({
+        duration: 260,
+        action: { type: 'terminal-output-set', count: outputLines.length },
+        label: '显示输出',
+      });
+    }
+  } else {
+    const lineDelay = Math.max(32, Math.min(120, 7800 / outputLines.length));
+    for (let i = 1; i <= outputLines.length; i++) {
+      steps.push({
+        duration: lineDelay,
+        action: { type: 'terminal-output-set', count: i },
+        label: '输出',
+      });
+    }
+  }
+  if (generated.length > 0) {
+    steps.push({ duration: 260, label: '生成的文件' });
+    const fileDelay = generated.length > 24 ? 36 : 70;
+    for (let i = 1; i <= generated.length; i++) {
+      steps.push({
+        duration: fileDelay,
+        action: { type: 'terminal-generated-set', count: i },
+        label: '生成文件',
+      });
+    }
+  }
+  steps.push({ duration: 360, label: '终端演示结束' });
+  const final: TerminalSnapshot = {
+    kind: 'terminal',
+    commandText: slide.command,
+    outputCount: outputLines.length,
+    generatedCount: generated.length,
+  };
+  return {
+    slideId: slide.id,
+    kind: 'terminal',
+    steps,
+    totalMs: steps.reduce((sum, s) => sum + s.duration, 0),
+    initial,
+    final,
+  };
+}
+
+export function buildSlideProgram(
+  slide: Slide,
+  defaults: AnimationDefaults = DEFAULT_ANIMATION_DEFAULTS,
+): SlideProgram {
+  if (slide.kind === 'commit') return buildCommitProgram(slide, defaults);
+  if (slide.kind === 'terminal') return buildTerminalProgram(slide, defaults);
+  const snapshot: StaticSnapshot = { kind: 'static' };
+  return {
+    slideId: slide.id,
+    kind: slide.kind,
+    steps: [],
+    totalMs: 0,
+    initial: snapshot,
+    final: snapshot,
+  };
+}
+
+/**
+ * A stable, fully revealed snapshot. Used while editing and while a preview is
+ * idle, so the user can inspect any file at its final state.
+ */
+export function getStaticSnapshot(slide: Slide, selectedFileIndex = 0): SlideSnapshot {
+  if (slide.kind === 'commit') {
+    const files = includedFiles(slide);
+    if (files.length === 0) return initialCommitSnapshot(slide);
+    const index = Math.max(0, Math.min(files.length - 1, selectedFileIndex));
+    return {
+      kind: 'commit',
+      activeFileIndex: index,
+      lines: finalDisplayLines(files[index]),
+      fileStatuses: files.map(() => 'done'),
+      treePaths: [...slide.treeAfter],
+      cursorLineId: null,
+      focusLineId: null,
+      fileEvent: null,
+      focusHunk: null,
+      fileSwitch: null,
+    };
+  }
+  if (slide.kind === 'terminal') {
+    return {
+      kind: 'terminal',
+      commandText: slide.command,
+      outputCount: splitOutputLines(slide.output).length,
+      generatedCount: parseGeneratedPaths(slide.generatedFiles).length,
+    };
+  }
+  return { kind: 'static' };
+}
+
+/** Human-readable active path in the explorer, accounting for renames/deletes. */
+export function activeTreePath(slide: CommitSlide, snapshot: CommitSnapshot): string | null {
+  const files = includedFiles(slide);
+  const idx = snapshot.activeFileIndex;
+  if (idx < 0 || idx >= files.length) return null;
+  const file = files[idx];
+  const phase = snapshot.fileStatuses[idx];
+  if (phase !== 'done' && (file.status === 'deleted' || file.status === 'renamed')) return file.oldPath;
+  return file.path;
+}

@@ -1,0 +1,284 @@
+{
+  "version": 1,
+  "id": "demo-pulse",
+  "title": "Pulse：一个小型令牌桶的诞生",
+  "subtitle": "从 cargo new 到一次修复：把 Git 历史变成可以观看的代码故事。",
+  "createdAt": "2026-12-18T09:00:00.000Z",
+  "updatedAt": "2026-12-18T09:00:00.000Z",
+  "source": {
+    "repoName": "pulse"
+  },
+  "slides": [
+    {
+      "id": "demo-slide-cover",
+      "kind": "text",
+      "startOnSpace": true,
+      "animation": "slide-up",
+      "title": "pulse",
+      "layout": "hero",
+      "markdown": "一个小型令牌桶，如何从 `cargo new` 长成可用的模块。\n\n**一部由 Git 提交历史生成的代码微电影**"
+    },
+    {
+      "id": "demo-slide-terminal",
+      "kind": "terminal",
+      "startOnSpace": true,
+      "animation": "fade",
+      "title": "从一条命令开始",
+      "prompt": "❯",
+      "cwd": "~/code",
+      "command": "cargo new pulse --bin",
+      "output": "    Creating binary (application) `pulse` package",
+      "commandMode": "typing",
+      "outputMode": "lines",
+      "typingSpeed": 24,
+      "generatedTitle": "cargo new 写好了这三个文件",
+      "generatedFiles": "pulse/Cargo.toml\npulse/.gitignore\npulse/src/main.rs"
+    },
+    {
+      "id": "demo-slide-commit-1",
+      "kind": "commit",
+      "startOnSpace": true,
+      "animation": "none",
+      "headline": "chore: 搭起 pulse 的骨架",
+      "caption": "cargo new 已经写好了清单与入口。先让程序打印一句话，跑通最小的闭环。",
+      "commit": {
+        "hash": "3c069ba4e51b650fe940454f5932e142609cf10f",
+        "shortHash": "3c069ba",
+        "subject": "chore: bootstrap the pulse crate",
+        "body": "Start with the smallest possible binary: one file, one line of output.",
+        "author": "林默",
+        "email": "lin@pulse.dev",
+        "date": "2026-11-02T10:31:00+08:00",
+        "parents": [],
+        "repoName": "pulse"
+      },
+      "files": [
+        {
+          "id": "demo-file-1--gitignore",
+          "path": ".gitignore",
+          "oldPath": ".gitignore",
+          "status": "added",
+          "oldContent": "",
+          "newContent": "/target\n",
+          "language": "plaintext",
+          "included": false,
+          "mode": "inherit"
+        },
+        {
+          "id": "demo-file-1-Cargo-toml",
+          "path": "Cargo.toml",
+          "oldPath": "Cargo.toml",
+          "status": "added",
+          "oldContent": "",
+          "newContent": "[package]\nname = \"pulse\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n",
+          "language": "toml",
+          "included": false,
+          "mode": "inherit"
+        },
+        {
+          "id": "demo-file-1-README-md",
+          "path": "README.md",
+          "oldPath": "README.md",
+          "status": "added",
+          "oldContent": "",
+          "newContent": "# pulse\n\nA tiny token bucket, built one commit at a time.\n",
+          "language": "markdown",
+          "included": false,
+          "mode": "inherit"
+        },
+        {
+          "id": "demo-file-1-src-main-rs",
+          "path": "src/main.rs",
+          "oldPath": "src/main.rs",
+          "status": "added",
+          "oldContent": "",
+          "newContent": "fn main() {\n    println!(\"pulse ready\");\n}\n",
+          "language": "rust",
+          "included": true,
+          "mode": "inherit"
+        }
+      ],
+      "treeBefore": [],
+      "treeAfter": [
+        ".gitignore",
+        "Cargo.toml",
+        "README.md",
+        "src/main.rs"
+      ],
+      "omitted": [],
+      "typingMode": "auto",
+      "typingSpeed": null,
+      "zoomScale": null,
+      "pauseMode": "file",
+      "focusLens": true
+    },
+    {
+      "id": "demo-slide-commit-2",
+      "kind": "commit",
+      "startOnSpace": true,
+      "animation": "none",
+      "headline": "feat: 加入令牌桶的核心实现",
+      "caption": "Introduce a small bucket that starts full and spends one token per request.\nThe main binary now uses the new library module.",
+      "commit": {
+        "hash": "fcacb305317a70abf8b21dc0c60f964357c9516a",
+        "shortHash": "fcacb30",
+        "subject": "feat: add the token bucket core",
+        "body": "Introduce a small bucket that starts full and spends one token per request.\nThe main binary now uses the new library module.",
+        "author": "林默",
+        "email": "lin@pulse.dev",
+        "date": "2026-11-03T10:32:00+08:00",
+        "parents": [
+          "3c069ba4e51b650fe940454f5932e142609cf10f"
+        ],
+        "repoName": "pulse"
+      },
+      "files": [
+        {
+          "id": "demo-file-2-src-bucket-rs",
+          "path": "src/bucket.rs",
+          "oldPath": "src/bucket.rs",
+          "status": "added",
+          "oldContent": "",
+          "newContent": "pub struct Bucket {\n    tokens: f64,\n    capacity: f64,\n    refill_per_second: f64,\n}\n\nimpl Bucket {\n    pub fn new(capacity: f64, refill_per_second: f64) -> Self {\n        Self {\n            tokens: capacity,\n            capacity,\n            refill_per_second,\n        }\n    }\n\n    pub fn available(&self) -> u64 {\n        self.tokens.floor() as u64\n    }\n\n    pub fn try_take(&mut self) -> bool {\n        if self.tokens < 1.0 {\n            return false;\n        }\n\n        self.tokens -= 1.0;\n        true\n    }\n}\n",
+          "language": "rust",
+          "included": true,
+          "mode": "inherit"
+        },
+        {
+          "id": "demo-file-2-src-lib-rs",
+          "path": "src/lib.rs",
+          "oldPath": "src/lib.rs",
+          "status": "added",
+          "oldContent": "",
+          "newContent": "pub mod bucket;\n",
+          "language": "rust",
+          "included": true,
+          "mode": "inherit"
+        },
+        {
+          "id": "demo-file-2-src-main-rs",
+          "path": "src/main.rs",
+          "oldPath": "src/main.rs",
+          "status": "modified",
+          "oldContent": "fn main() {\n    println!(\"pulse ready\");\n}\n",
+          "newContent": "use pulse::bucket::Bucket;\n\nfn main() {\n    let mut bucket = Bucket::new(10.0, 5.0);\n    println!(\"pulse ready: {} tokens available\", bucket.available());\n}\n",
+          "language": "rust",
+          "included": true,
+          "mode": "inherit"
+        }
+      ],
+      "treeBefore": [
+        ".gitignore",
+        "Cargo.toml",
+        "README.md",
+        "src/main.rs"
+      ],
+      "treeAfter": [
+        ".gitignore",
+        "Cargo.toml",
+        "README.md",
+        "src/bucket.rs",
+        "src/lib.rs",
+        "src/main.rs"
+      ],
+      "omitted": [],
+      "typingMode": "auto",
+      "typingSpeed": null,
+      "zoomScale": null,
+      "pauseMode": "file",
+      "focusLens": true
+    },
+    {
+      "id": "demo-slide-commit-3",
+      "kind": "commit",
+      "startOnSpace": true,
+      "animation": "none",
+      "headline": "fix: 拒绝请求之前，先补一次令牌",
+      "caption": "An idle bucket used to stay empty forever. Refill once before the check,\nand add a regression test that exercises the sequence.",
+      "commit": {
+        "hash": "ac6f20f0090c1100f67c12192a30ff426a37ac27",
+        "shortHash": "ac6f20f",
+        "subject": "fix: refill tokens before rejecting a request",
+        "body": "An idle bucket used to stay empty forever. Refill once before the check,\nand add a regression test that exercises the sequence.",
+        "author": "林默",
+        "email": "lin@pulse.dev",
+        "date": "2026-11-04T10:33:00+08:00",
+        "parents": [
+          "fcacb305317a70abf8b21dc0c60f964357c9516a"
+        ],
+        "repoName": "pulse"
+      },
+      "files": [
+        {
+          "id": "demo-file-3-src-bucket-rs",
+          "path": "src/bucket.rs",
+          "oldPath": "src/bucket.rs",
+          "status": "modified",
+          "oldContent": "pub struct Bucket {\n    tokens: f64,\n    capacity: f64,\n    refill_per_second: f64,\n}\n\nimpl Bucket {\n    pub fn new(capacity: f64, refill_per_second: f64) -> Self {\n        Self {\n            tokens: capacity,\n            capacity,\n            refill_per_second,\n        }\n    }\n\n    pub fn available(&self) -> u64 {\n        self.tokens.floor() as u64\n    }\n\n    pub fn try_take(&mut self) -> bool {\n        if self.tokens < 1.0 {\n            return false;\n        }\n\n        self.tokens -= 1.0;\n        true\n    }\n}\n",
+          "newContent": "pub struct Bucket {\n    tokens: f64,\n    capacity: f64,\n    refill_per_second: f64,\n}\n\nimpl Bucket {\n    pub fn new(capacity: f64, refill_per_second: f64) -> Self {\n        Self {\n            tokens: capacity,\n            capacity,\n            refill_per_second,\n        }\n    }\n\n    pub fn available(&self) -> u64 {\n        self.tokens.floor() as u64\n    }\n\n    pub fn try_take(&mut self) -> bool {\n        self.refill();\n\n        if self.tokens < 1.0 {\n            return false;\n        }\n\n        self.tokens -= 1.0;\n        true\n    }\n\n    fn refill(&mut self) {\n        self.tokens = (self.tokens + self.refill_per_second).min(self.capacity);\n    }\n}\n",
+          "language": "rust",
+          "included": true,
+          "mode": "inherit"
+        },
+        {
+          "id": "demo-file-3-tests-refill-rs",
+          "path": "tests/refill.rs",
+          "oldPath": "tests/refill.rs",
+          "status": "added",
+          "oldContent": "",
+          "newContent": "use pulse::bucket::Bucket;\n\n#[test]\nfn refills_before_checking_a_request() {\n    let mut bucket = Bucket::new(2.0, 1.0);\n\n    assert!(bucket.try_take());\n    assert!(bucket.try_take());\n\n    // The bucket starts empty, but refills before the next check.\n    assert!(bucket.try_take());\n    assert_eq!(bucket.available(), 0);\n}\n",
+          "language": "rust",
+          "included": true,
+          "mode": "inherit"
+        }
+      ],
+      "treeBefore": [
+        ".gitignore",
+        "Cargo.toml",
+        "README.md",
+        "src/bucket.rs",
+        "src/lib.rs",
+        "src/main.rs"
+      ],
+      "treeAfter": [
+        ".gitignore",
+        "Cargo.toml",
+        "README.md",
+        "src/bucket.rs",
+        "src/lib.rs",
+        "src/main.rs",
+        "tests/refill.rs"
+      ],
+      "omitted": [],
+      "typingMode": "auto",
+      "typingSpeed": null,
+      "zoomScale": null,
+      "pauseMode": "function",
+      "focusLens": true
+    },
+    {
+      "id": "demo-slide-canvas",
+      "kind": "canvas",
+      "startOnSpace": true,
+      "animation": "zoom",
+      "title": "",
+      "html": "<style>\n  :root { color-scheme: dark; }\n  * { box-sizing: border-box; }\n  html, body { margin: 0; height: 100%; overflow: hidden; background: #071018; color: #edf4ef; font-family: \"Manrope\", \"Segoe UI\", sans-serif; }\n  .scene { position: relative; width: 100%; height: 100%; overflow: hidden;\n    background: radial-gradient(900px 520px at 84% 12%, rgba(105,219,232,.16), transparent 66%),\n      radial-gradient(900px 560px at 8% 96%, rgba(197,243,106,.10), transparent 66%), #071018; }\n  canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }\n  .eyebrow { position: absolute; left: 5.6%; top: 8.4%; font: 600 12px/1 \"JetBrains Mono\", monospace; letter-spacing: .2em; color: #c5f36a; opacity: .88; }\n  .title { position: absolute; left: 5.4%; top: 12.8%; margin: 0; font-size: clamp(30px, 5vw, 70px); font-weight: 680; letter-spacing: -.045em; line-height: 1; }\n  .title em { font-style: normal; color: #c5f36a; }\n  .caption { position: absolute; left: 5.6%; bottom: 6.5%; display: flex; align-items: center; gap: 12px; color: #94a8a5; font-size: clamp(12px, 1.45vw, 19px); letter-spacing: .01em; }\n  .caption::before { content: \"\"; width: 28px; height: 1px; background: #c5f36a; }\n  .badge { position: absolute; right: 5.6%; bottom: 6.7%; color: #6e8280; font: 500 clamp(10px, .95vw, 13px) \"JetBrains Mono\", monospace; letter-spacing: .08em; }\n</style>\n<div class=\"scene\">\n  <canvas id=\"graph\" aria-label=\"An animated git commit graph\"></canvas>\n  <div class=\"eyebrow\">EVERY COMMIT IS A POINT IN TIME</div>\n  <h2 class=\"title\">一次提交，<em>一个坐标。</em></h2>\n  <div class=\"caption\">代码不是一次写成，它是一连串选择留下的轨迹。</div>\n  <div class=\"badge\">LIVE CANVAS / GIT GRAPH</div>\n</div>\n<script>\n(() => {\n  const canvas = document.getElementById('graph');\n  const ctx = canvas.getContext('2d');\n  const FONT = '\"JetBrains Mono\", \"Cascadia Code\", Consolas, monospace';\n  const order = ['m0', 'm1', 'm2', 'm3', 'b1', 'b2', 'm4', 'm5', 'm6', 'm7'];\n  const nodes = {\n    m0: { x: .12, y: .57, label: 'c0ffee', tag: 'init', color: 'lime' },\n    m1: { x: .225, y: .57, label: '7a3e10', tag: 'feat', color: 'lime' },\n    m2: { x: .33, y: .57, label: '2b96d1', tag: 'feat', color: 'lime' },\n    m3: { x: .435, y: .57, label: '9e41a0', tag: 'fix', color: 'lime' },\n    b1: { x: .49, y: .735, label: '8c2f11', tag: 'wip', color: 'cyan' },\n    b2: { x: .595, y: .735, label: '5ad0e9', tag: 'fix', color: 'cyan' },\n    m4: { x: .65, y: .57, label: 'f00d42', tag: 'merge', color: 'lime' },\n    m5: { x: .755, y: .57, label: '19cafe', tag: 'docs', color: 'lime' },\n    m6: { x: .86, y: .57, label: 'b4c0de', tag: 'refactor', color: 'lime' },\n    m7: { x: .965, y: .57, label: 'v1.0', tag: 'release', color: 'lime' }\n  };\n  const colors = {\n    lime: { line: 'rgba(197,243,106,.62)', node: '#c5f36a', glow: 'rgba(197,243,106,.18)', text: '#dff7b6' },\n    cyan: { line: 'rgba(105,219,232,.62)', node: '#69dbe8', glow: 'rgba(105,219,232,.18)', text: '#c4f4fa' }\n  };\n  const edges = [\n    ['m0', 'm1'], ['m1', 'm2'], ['m2', 'm3'], ['m3', 'b1'], ['b1', 'b2'], ['b2', 'm4'],\n    ['m3', 'm4'], ['m4', 'm5'], ['m5', 'm6'], ['m6', 'm7']\n  ];\n  const STEP = .43;\n  const CYCLE = 9.2;\n  const start = performance.now();\n  let w = 0, h = 0;\n  function resize() {\n    const dpr = Math.min(2, window.devicePixelRatio || 1);\n    w = window.innerWidth; h = window.innerHeight;\n    canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);\n    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);\n  }\n  window.addEventListener('resize', resize);\n  resize();\n  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));\n  const ease = t => 1 - Math.pow(1 - clamp(t, 0, 1), 3);\n  function pos(key) { const n = nodes[key]; return { x: n.x * w, y: n.y * h }; }\n  function drawGrid(t) {\n    const gap = Math.max(28, Math.min(44, w / 30));\n    ctx.fillStyle = 'rgba(184,214,205,.085)';\n    for (let x = gap; x < w; x += gap) {\n      for (let y = gap; y < h; y += gap) {\n        const tw = .55 + .45 * Math.sin((x + y) * .013 + t * .7);\n        ctx.globalAlpha = tw * .55;\n        ctx.fillRect(x, y, 1.2, 1.2);\n      }\n    }\n    ctx.globalAlpha = 1;\n  }\n  function drawEdge(a, b, p, color) {\n    if (p <= 0) return;\n    const A = pos(a), B = pos(b);\n    const ex = A.x + (B.x - A.x) * ease(p);\n    const ey = A.y + (B.y - A.y) * ease(p);\n    ctx.save();\n    ctx.strokeStyle = colors[color].line;\n    ctx.lineWidth = Math.max(1.25, w * .0016);\n    ctx.lineCap = 'round';\n    ctx.beginPath();\n    if (Math.abs(A.y - B.y) > 1) {\n      const mx = A.x + (B.x - A.x) * .5;\n      ctx.moveTo(A.x, A.y);\n      ctx.bezierCurveTo(mx, A.y, mx, B.y, A.x + (B.x - A.x) * .35, A.y + (B.y - A.y) * ease(clamp(p * 2, 0, 1)));\n      if (p > .5) {\n        ctx.moveTo(A.x + (B.x - A.x) * .35, A.y + (B.y - A.y));\n        ctx.lineTo(ex, ey);\n      }\n    } else {\n      ctx.moveTo(A.x, A.y);\n      ctx.lineTo(ex, ey);\n    }\n    ctx.stroke();\n    if (p > .12 && p < .98) {\n      ctx.fillStyle = colors[color].node;\n      ctx.globalAlpha = .8;\n      ctx.beginPath(); ctx.arc(ex, ey, Math.max(1.8, w * .0024), 0, Math.PI * 2); ctx.fill();\n    }\n    ctx.restore();\n  }\n  function drawNode(key, appear, t, isLatest) {\n    if (appear <= 0) return;\n    const n = nodes[key];\n    const p = pos(key);\n    const fade = ease(appear);\n    const pop = .72 + .28 * ease(clamp(appear * 1.4, 0, 1));\n    const c = colors[n.color];\n    const r = Math.max(5.5, w * .0072) * pop;\n    ctx.save();\n    if (isLatest || key === 'm7') {\n      const pulse = (t * .55) % 1;\n      ctx.strokeStyle = c.node; ctx.globalAlpha = (1 - pulse) * .42;\n      ctx.lineWidth = 1.5;\n      ctx.beginPath(); ctx.arc(p.x, p.y, r + pulse * 24, 0, Math.PI * 2); ctx.stroke();\n      ctx.globalAlpha = 1;\n    }\n    ctx.globalAlpha = fade;\n    const halo = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r * 4.2);\n    halo.addColorStop(0, c.glow); halo.addColorStop(1, 'rgba(0,0,0,0)');\n    ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(p.x, p.y, r * 4.2, 0, Math.PI * 2); ctx.fill();\n    ctx.fillStyle = '#0a161c';\n    ctx.strokeStyle = c.node;\n    ctx.lineWidth = Math.max(1.8, w * .002);\n    ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();\n    ctx.fillStyle = n.tag === 'release' || key === 'm4' ? c.node : '#eaf3ee';\n    ctx.beginPath(); ctx.arc(p.x, p.y, r * .34, 0, Math.PI * 2); ctx.fill();\n    ctx.textAlign = 'center';\n    const fs = Math.max(10, Math.min(15, w * .0097));\n    ctx.font = '600 ' + fs + 'px ' + FONT;\n    ctx.fillStyle = c.text;\n    ctx.globalAlpha = fade * .95;\n    ctx.fillText(n.label, p.x, p.y + r + fs * 1.8);\n    ctx.font = '500 ' + (fs * .76) + 'px ' + FONT;\n    ctx.fillStyle = '#7c918e';\n    ctx.fillText(n.tag, p.x, p.y - r - fs * .8);\n    ctx.restore();\n  }\n  function frame(now) {\n    const t = ((now - start) / 1000) % CYCLE;\n    const stepF = Math.min(order.length + .7, t / STEP);\n    ctx.clearRect(0, 0, w, h);\n    drawGrid(t);\n    const index = Object.fromEntries(order.map((k, i) => [k, i]));\n    for (const [a, b] of edges) {\n      const targetAt = index[b];\n      const lag = b === 'm4' && a === 'm3' ? 2.7 : .55;\n      const p = ease(clamp((stepF - targetAt + lag) / 1.1, 0, 1));\n      const color = b === 'b1' || b === 'b2' || (b === 'm4' && a === 'b2') ? 'cyan' : 'lime';\n      drawEdge(a, b, p, color);\n    }\n    let latest = null;\n    for (let i = 0; i < order.length; i++) {\n      const appear = clamp(stepF - i, 0, 1);\n      if (appear > 0) latest = order[i];\n      drawNode(order[i], appear, t, i === order.length - 1 || order[i] === latest);\n    }\n    requestAnimationFrame(frame);\n  }\n  requestAnimationFrame(frame);\n})();\n</script>"
+    },
+    {
+      "id": "demo-slide-outro",
+      "kind": "text",
+      "startOnSpace": true,
+      "animation": "slide-up",
+      "title": "代码的历史，也是思考的历史。",
+      "layout": "content",
+      "markdown": "每一个 `git commit`，都封存了一次选择。\n\n把 ProgSlide 指向你的仓库，下一段被看见的过程，由你来写。"
+    }
+  ],
+  "theme": "progslide",
+  "appearance": "dark",
+  "defaults": {
+    "typingSpeed": 10,
+    "zoomScale": 1.2
+  },
+  "behaviorVersion": 2
+}

@@ -1,0 +1,849 @@
+import {
+  ArrowDown,
+  ArrowUp,
+  Code2,
+  Copy,
+  GitBranch,
+  GitCommitHorizontal,
+  Layers,
+  Terminal,
+  Trash2,
+  Type,
+} from 'lucide-react';
+import type {
+  AnimationDefaults,
+  CanvasSlide,
+  CommitFile,
+  CommitSlide,
+  EntranceAnimation,
+  FileTypingMode,
+  PauseMode,
+  Slide,
+  TerminalSlide,
+  TextSlide,
+  TypingMode,
+} from '../shared/types';
+import { ENTRANCE_LABEL, PAUSE_MODE_LABEL, SLIDE_KIND_LABEL } from '../shared/types';
+import { baseName } from '../shared/program';
+import { CANVAS_TEMPLATES } from '../shared/canvasTemplates';
+import { ENTRANCE_OPTIONS, fileStatusLabel } from '../shared/defaults';
+import type { Appearance, ThemeFamilyId } from '../shared/themes';
+import {
+  THEME_FAMILIES,
+  getThemeFamily,
+  getThemeLabel,
+  isThemeFamilyId,
+  themeSwatches,
+} from '../shared/themes';
+import { Field, OverrideRange, RangeControl, Segmented, Toggle } from './controls';
+
+const KIND_ICON = {
+  commit: GitCommitHorizontal,
+  terminal: Terminal,
+  text: Type,
+  canvas: Code2,
+} as const;
+
+const PAUSE_HELP: Record<PauseMode, string> = {
+  line: '每敲完一行新代码后暂停，按空格再敲下一行。',
+  function: '完成一个函数内的修改后暂停，按空格继续；顶层代码按改动段落暂停。',
+  file: '每个文件展示完成后暂停，按空格再进入下一个文件。',
+  hunk: '每个差异块（hunk）展示完成后暂停，按空格继续；同一 hunk 内的改动连续完成。',
+};
+
+const TYPING_HELP: Record<TypingMode, string> = {
+  auto: '新增文件整块显示，修改的文件逐字键入。',
+  typing: '所有文件都逐字录入，新增文件也会被敲出来。',
+  instant: '所有文件直接显示最终内容，不做逐字动画。',
+};
+
+const FILE_MODE_LABEL: Record<FileTypingMode, string> = {
+  inherit: '默认',
+  typing: '逐字',
+  instant: '整块',
+};
+
+export interface InspectorProps {
+  slide: Slide;
+  index: number;
+  total: number;
+  theme: ThemeFamilyId;
+  appearance: Appearance;
+  onThemeChange: (theme: ThemeFamilyId) => void;
+  onAppearanceChange: (appearance: Appearance) => void;
+  defaults: AnimationDefaults;
+  onDefaultsChange: (patch: Partial<AnimationDefaults>) => void;
+  onChange: (next: Slide) => void;
+  onDelete: () => void;
+  onDuplicate: () => void;
+  onMoveUp: () => void;
+  onMoveDown: () => void;
+  onSplit: () => void;
+  canMergeNext: boolean;
+  onMergeNext: () => void;
+}
+
+export function Inspector({
+  slide,
+  index,
+  total,
+  theme,
+  appearance,
+  onThemeChange,
+  onAppearanceChange,
+  defaults,
+  onDefaultsChange,
+  onChange,
+  onDelete,
+  onDuplicate,
+  onMoveUp,
+  onMoveDown,
+  onSplit,
+  canMergeNext,
+  onMergeNext,
+}: InspectorProps) {
+  const Icon = KIND_ICON[slide.kind];
+  return (
+    <aside className="inspector" aria-label="幻灯片属性">
+      <div className="inspector-head">
+        <div>
+          <div className="inspector-eyebrow">INSPECTOR</div>
+          <h2>幻灯片属性</h2>
+        </div>
+        <div className="inspector-order">
+          <button
+            type="button"
+            className="icon-square"
+            onClick={onMoveUp}
+            disabled={index === 0}
+            title="上移一页"
+            aria-label="上移一页"
+          >
+            <ArrowUp size={15} />
+          </button>
+          <button
+            type="button"
+            className="icon-square"
+            onClick={onMoveDown}
+            disabled={index === total - 1}
+            title="下移一页"
+            aria-label="下移一页"
+          >
+            <ArrowDown size={15} />
+          </button>
+        </div>
+      </div>
+      <div className={`inspector-kind kind-${slide.kind}`}>
+        <span className="kind-icon"><Icon size={14} strokeWidth={1.9} /></span>
+        <span>{SLIDE_KIND_LABEL[slide.kind]}</span>
+        <i>第 {index + 1} 页 / 共 {total} 页</i>
+      </div>
+      <div className="inspector-scroll">
+        <ThemeControls
+          theme={theme}
+          appearance={appearance}
+          onThemeChange={onThemeChange}
+          onAppearanceChange={onAppearanceChange}
+        />
+        <DefaultsControls defaults={defaults} onDefaultsChange={onDefaultsChange} />
+        <section className="panel-section start-gate-section" aria-label="首段动画设置">
+          <div className="focus-lens-row">
+            <div>
+              <span className="ui-field-label">首段动画前等待空格</span>
+              <p className="focus-lens-help">
+                开启后，放映进入本页会停在初始画面，按 <kbd>Space</kbd> 才开始第一段动画；编辑器里点「播放」立即开始。
+              </p>
+            </div>
+            <Toggle
+              checked={slide.startOnSpace === true}
+              onChange={(checked) => onChange({ ...slide, startOnSpace: checked } as Slide)}
+              ariaLabel="首段动画前等待空格"
+            />
+          </div>
+        </section>
+        {slide.kind === 'commit' && (
+          <CommitFields
+            slide={slide}
+            defaults={defaults}
+            onChange={onChange}
+            onSplit={onSplit}
+            canMergeNext={canMergeNext}
+            onMergeNext={onMergeNext}
+            onSkipCommit={onDelete}
+          />
+        )}
+        {slide.kind === 'terminal' && (
+          <TerminalFields slide={slide} onChange={onChange} defaults={defaults} />
+        )}
+        {slide.kind === 'text' && <TextFields slide={slide} onChange={onChange} />}
+        {slide.kind === 'canvas' && <CanvasFields slide={slide} onChange={onChange} />}
+      </div>
+      <div className="inspector-foot">
+        <button type="button" className="btn btn-ghost inspector-duplicate" onClick={onDuplicate}>
+          <Copy size={15} />
+          复制此页
+        </button>
+        <button type="button" className="btn btn-danger-ghost" onClick={onDelete}>
+          <Trash2 size={15} />
+          {slide.kind === 'commit' ? '跳过此提交' : '删除此页'}
+        </button>
+      </div>
+    </aside>
+  );
+}
+
+function ThemeControls({
+  theme,
+  appearance,
+  onThemeChange,
+  onAppearanceChange,
+}: {
+  theme: ThemeFamilyId;
+  appearance: Appearance;
+  onThemeChange: (theme: ThemeFamilyId) => void;
+  onAppearanceChange: (appearance: Appearance) => void;
+}) {
+  const family = getThemeFamily(theme);
+  const swatches = themeSwatches(theme, appearance);
+  return (
+    <section className="theme-panel" aria-label="项目主题设置">
+      <div className="theme-panel-head">
+        <div>
+          <div className="theme-panel-eyebrow">PROJECT THEME</div>
+          <div className="theme-panel-title">项目主题</div>
+        </div>
+        <span className="theme-panel-current">{getThemeLabel(theme, appearance)}</span>
+      </div>
+      <Field label="配色主题">
+        <select
+          className="ps-select"
+          value={theme}
+          aria-label="项目配色主题"
+          onChange={(e) => {
+            if (isThemeFamilyId(e.target.value)) onThemeChange(e.target.value);
+          }}
+        >
+          {THEME_FAMILIES.map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.name}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <div className="theme-panel-row">
+        <span className="ui-field-label">明暗</span>
+        <Segmented<Appearance>
+          value={appearance}
+          onChange={onAppearanceChange}
+          ariaLabel="明暗外观"
+          options={[
+            { value: 'dark', label: '深色' },
+            { value: 'light', label: '浅色' },
+          ]}
+        />
+        <span className="theme-swatches" aria-hidden="true">
+          {swatches.map((color, i) => (
+            <i key={i} style={{ background: color }} />
+          ))}
+        </span>
+      </div>
+      <p className="theme-panel-hint">{family.note}。应用于所有幻灯片、总览与放映。</p>
+    </section>
+  );
+}
+
+function DefaultsControls({
+  defaults,
+  onDefaultsChange,
+}: {
+  defaults: AnimationDefaults;
+  onDefaultsChange: (patch: Partial<AnimationDefaults>) => void;
+}) {
+  const zoomPercent = Math.round(defaults.zoomScale * 100);
+  return (
+    <section className="defaults-panel" aria-label="全局动画默认值">
+      <div className="defaults-panel-head">
+        <div>
+          <div className="theme-panel-eyebrow">ANIMATION DEFAULTS</div>
+          <div className="theme-panel-title">统一动画默认</div>
+        </div>
+        <span className="defaults-panel-badge">全局</span>
+      </div>
+      <RangeControl
+        label="统一打字速度"
+        value={defaults.typingSpeed}
+        min={10}
+        max={220}
+        step={1}
+        onChange={(value) => onDefaultsChange({ typingSpeed: value })}
+        display={`${defaults.typingSpeed} 字符/秒`}
+        ariaLabel="全局打字速度"
+      />
+      <RangeControl
+        label="统一放大比例"
+        value={zoomPercent}
+        min={100}
+        max={180}
+        step={5}
+        onChange={(value) => onDefaultsChange({ zoomScale: value / 100 })}
+        display={`${zoomPercent}%`}
+        ariaLabel="全局放大比例"
+      />
+      <p className="defaults-panel-hint">
+        提交页与终端页默认跟随这里；每页的「跟随全局」开关可以改为单独设置。放大比例只作用于当前 Hunk。
+      </p>
+    </section>
+  );
+}
+
+function AnimationSelect({
+  value,
+  onChange,
+}: {
+  value: EntranceAnimation;
+  onChange: (value: EntranceAnimation) => void;
+}) {
+  return (
+    <Field label="入场动画" hint="进入这一页时的固定入场效果；代码录入动画由上面的节奏设置控制。">
+      <select
+        className="ps-select"
+        value={value}
+        onChange={(e) => onChange(e.target.value as EntranceAnimation)}
+        aria-label="入场动画"
+      >
+        {ENTRANCE_OPTIONS.map((o) => (
+          <option key={o.value} value={o.value}>
+            {ENTRANCE_LABEL[o.value]}
+          </option>
+        ))}
+      </select>
+    </Field>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Commit
+// ---------------------------------------------------------------------------
+
+function directoryLabel(file: CommitFile): string {
+  if (file.oldPath !== file.path) return `由 ${file.oldPath} 重命名`;
+  const at = file.path.lastIndexOf('/');
+  return at > 0 ? file.path.slice(0, at) : '仓库根目录';
+}
+
+function CommitFields({
+  slide,
+  defaults,
+  onChange,
+  onSplit,
+  canMergeNext,
+  onMergeNext,
+  onSkipCommit,
+}: {
+  slide: CommitSlide;
+  defaults: AnimationDefaults;
+  onChange: (next: Slide) => void;
+  onSplit: () => void;
+  canMergeNext: boolean;
+  onMergeNext: () => void;
+  onSkipCommit: () => void;
+}) {
+  const patch = (next: Partial<CommitSlide>) => onChange({ ...slide, ...next });
+  const effectiveSpeed = slide.typingSpeed ?? defaults.typingSpeed;
+  const effectiveZoom = slide.zoomScale ?? defaults.zoomScale;
+  const zoomPercent = Math.round(effectiveZoom * 100);
+  const followsGlobalSpeed = slide.typingSpeed == null;
+  const followsGlobalZoom = slide.zoomScale == null;
+  const includedCount = slide.files.filter((f) => f.included).length;
+  const setFiles = (files: CommitFile[]) => patch({ files });
+  const moveFile = (index: number, direction: -1 | 1) => {
+    const target = index + direction;
+    if (target < 0 || target >= slide.files.length) return;
+    const files = slide.files.slice();
+    const [item] = files.splice(index, 1);
+    files.splice(target, 0, item);
+    setFiles(files);
+  };
+  const cycleFileMode = (index: number) => {
+    const order: FileTypingMode[] = ['inherit', 'typing', 'instant'];
+    const file = slide.files[index];
+    const next = order[(order.indexOf(file.mode) + 1) % order.length];
+    setFiles(slide.files.map((f, i) => (i === index ? { ...f, mode: next } : f)));
+  };
+  const setIncluded = (index: number, included: boolean) => {
+    setFiles(slide.files.map((f, i) => (i === index ? { ...f, included } : f)));
+  };
+
+  return (
+    <>
+      <section className="panel-section">
+        <div className="section-title">展示文案</div>
+        <Field label="标题">
+          <input
+            className="ps-input"
+            value={slide.headline}
+            onChange={(e) => patch({ headline: e.target.value })}
+            placeholder={slide.commit.subject}
+            aria-label="展示标题"
+          />
+        </Field>
+        <Field label="副标题 / 说明" hint="留空则不显示。原提交的正文会保留在项目数据里。">
+          <textarea
+            className="ps-textarea"
+            rows={2}
+            value={slide.caption}
+            onChange={(e) => patch({ caption: e.target.value })}
+            placeholder="补一句上下文，例如这次修改解决了什么问题"
+            aria-label="副标题或说明"
+          />
+        </Field>
+        <div className="commit-origin">
+          <span className="commit-origin-dot" />
+          <span>
+            <b>{slide.commit.shortHash}</b> · {slide.commit.author}
+          </span>
+          <span className="commit-origin-sep">·</span>
+          <span>{new Date(slide.commit.date).toLocaleDateString('zh-CN')}</span>
+        </div>
+      </section>
+
+      <section className="panel-section">
+        <div className="section-title">动画节奏</div>
+        <Field label="录入方式">
+          <Segmented<TypingMode>
+            value={slide.typingMode}
+            onChange={(value) => patch({ typingMode: value })}
+            ariaLabel="录入方式"
+            options={[
+              { value: 'auto', label: '自动', title: '新增文件整块显示，修改的文件逐字键入' },
+              { value: 'typing', label: '逐字键入', title: '所有文件都逐字录入' },
+              { value: 'instant', label: '整块显示', title: '所有文件直接显示最终内容' },
+            ]}
+          />
+        </Field>
+        <p className="field-help">{TYPING_HELP[slide.typingMode]} 单个文件可以在下方覆盖。</p>
+        <OverrideRange
+          label="录入速度"
+          value={effectiveSpeed}
+          min={10}
+          max={220}
+          step={1}
+          onChange={(value) => patch({ typingSpeed: value })}
+          display={`${effectiveSpeed} 字符/秒`}
+          ariaLabel="录入速度（字符每秒）"
+          following={followsGlobalSpeed}
+          onFollowingChange={(following) => patch({ typingSpeed: following ? null : effectiveSpeed })}
+          followLabel="录入速度跟随全局"
+          globalValue={`${defaults.typingSpeed} 字符/秒`}
+          hint="仅这一页的提交代码使用自定义速度。"
+        />
+        <OverrideRange
+          label="Hunk 放大比例"
+          value={zoomPercent}
+          min={100}
+          max={180}
+          step={5}
+          onChange={(value) => patch({ zoomScale: value / 100 })}
+          display={`${zoomPercent}%`}
+          ariaLabel="Hunk 放大比例（百分比）"
+          following={followsGlobalZoom}
+          onFollowingChange={(following) => patch({ zoomScale: following ? null : effectiveZoom })}
+          followLabel="Hunk 放大比例跟随全局"
+          globalValue={`${Math.round(defaults.zoomScale * 100)}%`}
+          hint="只放大当前 Hunk 的代码行。"
+        />
+        <Field label="交互断点" hint={PAUSE_HELP[slide.pauseMode]}>
+          <Segmented<PauseMode>
+            value={slide.pauseMode}
+            onChange={(value) => patch({ pauseMode: value })}
+            ariaLabel="交互断点单位"
+            size="compact"
+            options={(Object.keys(PAUSE_MODE_LABEL) as PauseMode[]).map((mode) => ({
+              value: mode,
+              label: mode === 'hunk' ? 'Hunk' : PAUSE_MODE_LABEL[mode].replace('按', ''),
+              title: PAUSE_MODE_LABEL[mode],
+            }))}
+          />
+        </Field>
+        <div className="wait-note">
+          <kbd>Space</kbd>
+          <span>动画会停在所选边界，按空格才进入下一段；不会计时自动继续。</span>
+        </div>
+        <div className="focus-lens-row">
+          <div>
+            <span className="ui-field-label">改动聚焦</span>
+            <p className="focus-lens-help">
+              只高亮并放大当前 Hunk 内的代码，进入下一个 Hunk 前先缩回原大小；关闭后不放大、不高亮，但保留普通滚动定位。
+            </p>
+          </div>
+          <Toggle
+            checked={slide.focusLens !== false}
+            onChange={(checked) => patch({ focusLens: checked })}
+            ariaLabel="改动位置自动聚焦放大"
+          />
+        </div>
+        <AnimationSelect value={slide.animation} onChange={(value) => patch({ animation: value })} />
+      </section>
+
+      <section className="panel-section">
+        <div className="section-title-row">
+          <div className="section-title">
+            文件 <em>{includedCount} / {slide.files.length} 已选</em>
+          </div>
+          <span className="section-side-note">顺序即演示顺序</span>
+        </div>
+        {slide.files.length === 0 ? (
+          <div className="inspector-empty-note">
+            这次提交没有可展示的文本文件（可能都是二进制或过大的文件）。
+          </div>
+        ) : (
+          <div className="file-edit-list">
+            {slide.files.map((file, i) => (
+              <div className={`file-edit-row ${file.included ? '' : 'is-off'}`} key={file.id}>
+                <label className="file-edit-check" title={file.included ? '点击从演示中隐藏' : '点击纳入演示'}>
+                  <input
+                    type="checkbox"
+                    checked={file.included}
+                    onChange={(e) => setIncluded(i, e.target.checked)}
+                    aria-label={`在演示中包含 ${file.path}`}
+                  />
+                  <span className={`file-edit-check-ui st-${file.status}`}>{fileStatusLabel(file.status)}</span>
+                </label>
+                <div className="file-edit-main">
+                  <span className="file-edit-name" title={file.path}>{baseName(file.path)}</span>
+                  <span className="file-edit-dir" title={file.oldPath !== file.path ? `${file.oldPath} → ${file.path}` : file.path}>
+                    {directoryLabel(file)}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className={`file-mode-chip mode-${file.mode}`}
+                  title={`此文件的录入方式：${FILE_MODE_LABEL[file.mode]}。点击切换：默认 → 逐字 → 整块`}
+                  onClick={() => cycleFileMode(i)}
+                  aria-label={`切换 ${baseName(file.path)} 的录入方式，当前 ${FILE_MODE_LABEL[file.mode]}`}
+                >
+                  {FILE_MODE_LABEL[file.mode]}
+                </button>
+                <button
+                  type="button"
+                  className="file-order-btn"
+                  onClick={() => moveFile(i, -1)}
+                  disabled={i === 0}
+                  title="上移文件"
+                  aria-label={`上移文件 ${baseName(file.path)}`}
+                >
+                  <ArrowUp size={12} />
+                </button>
+                <button
+                  type="button"
+                  className="file-order-btn"
+                  onClick={() => moveFile(i, 1)}
+                  disabled={i === slide.files.length - 1}
+                  title="下移文件"
+                  aria-label={`下移文件 ${baseName(file.path)}`}
+                >
+                  <ArrowDown size={12} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        {slide.omitted.length > 0 && (
+          <div className="omitted-note">
+            <strong>{slide.omitted.length} 个变更未纳入：</strong>
+            {slide.omitted
+              .slice(0, 3)
+              .map((o) => `${baseName(o.path)}（${o.reason}）`)
+              .join('、')}
+            {slide.omitted.length > 3 ? ' 等' : ''}
+          </div>
+        )}
+        {slide.treeTruncated && (
+          <div className="omitted-note">文件树过大，只保留了前 20,000 个路径用于左侧展示。</div>
+        )}
+        <div className="split-actions">
+          <button
+            type="button"
+            className="btn btn-ghost btn-small"
+            onClick={onSplit}
+            disabled={includedCount < 2}
+            title={includedCount < 2 ? '至少勾选两个文件才能拆分' : '每个已勾选的文件单独成为一页'}
+          >
+            <Layers size={14} />
+            按文件拆成多页
+          </button>
+          {canMergeNext && (
+            <button type="button" className="btn btn-ghost btn-small" onClick={onMergeNext}>
+              <GitBranch size={14} />
+              与下一页合并
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-danger-ghost btn-small"
+            onClick={onSkipCommit}
+            title="从时间线中移除这个提交，放映和导出都会完全跳过它"
+          >
+            <Trash2 size={14} />
+            跳过此提交
+          </button>
+        </div>
+      </section>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Terminal
+// ---------------------------------------------------------------------------
+
+function TerminalFields({
+  slide,
+  defaults,
+  onChange,
+}: {
+  slide: TerminalSlide;
+  defaults: AnimationDefaults;
+  onChange: (next: Slide) => void;
+}) {
+  const patch = (next: Partial<TerminalSlide>) => onChange({ ...slide, ...next });
+  const effectiveSpeed = slide.typingSpeed ?? defaults.typingSpeed;
+  return (
+    <>
+      <section className="panel-section">
+        <div className="section-title">终端画面</div>
+        <Field label="幻灯片标题" hint="留空则只显示终端窗口。">
+          <input
+            className="ps-input"
+            value={slide.title}
+            onChange={(e) => patch({ title: e.target.value })}
+            placeholder="例如 从命令行开始"
+            aria-label="终端幻灯片标题"
+          />
+        </Field>
+        <div className="field-two-col">
+          <Field label="提示符">
+            <input
+              className="ps-input ps-mono"
+              value={slide.prompt}
+              onChange={(e) => patch({ prompt: e.target.value })}
+              placeholder="❯"
+              aria-label="终端提示符"
+            />
+          </Field>
+          <Field label="显示的工作目录">
+            <input
+              className="ps-input ps-mono"
+              value={slide.cwd}
+              onChange={(e) => patch({ cwd: e.target.value })}
+              placeholder="~/projects"
+              aria-label="显示的工作目录"
+            />
+          </Field>
+        </div>
+        <Field label="命令" hint="这里只负责展示，不会在本机真的执行。">
+          <textarea
+            className="ps-textarea ps-mono"
+            rows={2}
+            value={slide.command}
+            onChange={(e) => patch({ command: e.target.value })}
+            placeholder="cargo new hello --bin"
+            spellCheck={false}
+            aria-label="终端命令"
+          />
+        </Field>
+        <Field label="命令输出">
+          <textarea
+            className="ps-textarea ps-mono"
+            rows={5}
+            value={slide.output}
+            onChange={(e) => patch({ output: e.target.value })}
+            placeholder="每行一条输出，例如：Creating binary (application) `hello` package"
+            spellCheck={false}
+            aria-label="命令输出"
+          />
+        </Field>
+      </section>
+
+      <section className="panel-section">
+        <div className="section-title">动画节奏</div>
+        <Field label="命令显示">
+          <Segmented<'typing' | 'instant'>
+            value={slide.commandMode}
+            onChange={(value) => patch({ commandMode: value })}
+            ariaLabel="命令显示方式"
+            options={[
+              { value: 'typing', label: '逐字键入' },
+              { value: 'instant', label: '整块显示' },
+            ]}
+          />
+        </Field>
+        <Field label="输出显示">
+          <Segmented<'lines' | 'instant'>
+            value={slide.outputMode}
+            onChange={(value) => patch({ outputMode: value })}
+            ariaLabel="输出显示方式"
+            options={[
+              { value: 'lines', label: '逐行出现' },
+              { value: 'instant', label: '一次显示' },
+            ]}
+          />
+        </Field>
+        <OverrideRange
+          label="键入速度"
+          value={effectiveSpeed}
+          min={10}
+          max={220}
+          step={1}
+          onChange={(value) => patch({ typingSpeed: value })}
+          display={`${effectiveSpeed} 字符/秒`}
+          ariaLabel="终端键入速度（字符每秒）"
+          following={slide.typingSpeed == null}
+          onFollowingChange={(following) => patch({ typingSpeed: following ? null : effectiveSpeed })}
+          followLabel="终端键入速度跟随全局"
+          globalValue={`${defaults.typingSpeed} 字符/秒`}
+          hint="仅这一页的终端命令使用自定义速度。"
+        />
+        <AnimationSelect value={slide.animation} onChange={(value) => patch({ animation: value })} />
+      </section>
+
+      <section className="panel-section">
+        <div className="section-title">生成的文件</div>
+        <Field label="文件面板标题">
+          <input
+            className="ps-input"
+            value={slide.generatedTitle}
+            onChange={(e) => patch({ generatedTitle: e.target.value })}
+            placeholder="刚刚生成的文件"
+            aria-label="生成文件面板标题"
+          />
+        </Field>
+        <Field
+          label="路径列表"
+          hint="每行一个路径。命令结束后，这些路径会在右侧以文件树依次出现——无需逐文件录入动画。"
+        >
+          <textarea
+            className="ps-textarea ps-mono"
+            rows={5}
+            value={slide.generatedFiles}
+            onChange={(e) => patch({ generatedFiles: e.target.value })}
+            placeholder={'hello/Cargo.toml\nhello/src/main.rs\nhello/.gitignore'}
+            spellCheck={false}
+            aria-label="生成的文件路径"
+          />
+        </Field>
+      </section>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Text
+// ---------------------------------------------------------------------------
+
+function TextFields({ slide, onChange }: { slide: TextSlide; onChange: (next: Slide) => void }) {
+  const patch = (next: Partial<TextSlide>) => onChange({ ...slide, ...next });
+  return (
+    <>
+      <section className="panel-section">
+        <div className="section-title">文本内容</div>
+        <Field label="版式">
+          <Segmented<'content' | 'hero'>
+            value={slide.layout}
+            onChange={(value) => patch({ layout: value })}
+            ariaLabel="文本版式"
+            options={[
+              { value: 'content', label: '正文卡片' },
+              { value: 'hero', label: '封面标题' },
+            ]}
+          />
+        </Field>
+        <Field label="标题">
+          <input
+            className="ps-input"
+            value={slide.title}
+            onChange={(e) => patch({ title: e.target.value })}
+            placeholder="这一页的标题"
+            aria-label="文本标题"
+          />
+        </Field>
+        <Field
+          label="正文（轻量 Markdown）"
+          hint="支持 **粗体**、*斜体*、`行内代码`、列表、引用、链接和 ``` 代码块。正文里的 HTML 会按文字显示。"
+        >
+          <textarea
+            className="ps-textarea text-markdown-input"
+            rows={12}
+            value={slide.markdown}
+            onChange={(e) => patch({ markdown: e.target.value })}
+            placeholder="写下你想说的话……"
+            aria-label="Markdown 正文"
+          />
+        </Field>
+      </section>
+      <section className="panel-section">
+        <div className="section-title">入场动画</div>
+        <AnimationSelect value={slide.animation} onChange={(value) => patch({ animation: value })} />
+      </section>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Canvas
+// ---------------------------------------------------------------------------
+
+function CanvasFields({ slide, onChange }: { slide: CanvasSlide; onChange: (next: Slide) => void }) {
+  const patch = (next: Partial<CanvasSlide>) => onChange({ ...slide, ...next });
+  return (
+    <>
+      <section className="panel-section">
+        <div className="section-title">Canvas 组件</div>
+        <Field label="页内标题（可选）" hint="留空则让组件铺满整张画布。">
+          <input
+            className="ps-input"
+            value={slide.title}
+            onChange={(e) => patch({ title: e.target.value })}
+            placeholder="例如 一次提交，一个坐标"
+            aria-label="Canvas 标题"
+          />
+        </Field>
+        <Field label="载入示例模板">
+          <select
+            className="ps-select"
+            value=""
+            onChange={(e) => {
+              const tpl = CANVAS_TEMPLATES.find((t) => t.id === e.target.value);
+              if (tpl) patch({ html: tpl.html });
+            }}
+            aria-label="载入 Canvas 示例模板"
+          >
+            <option value="">选择模板以替换当前代码…</option>
+            {CANVAS_TEMPLATES.map((tpl) => (
+              <option key={tpl.id} value={tpl.id}>
+                {tpl.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field
+          label="HTML / CSS / JavaScript"
+          hint="代码在 sandbox 隔离的 iframe 中运行，可以访问 Canvas、DOM、requestAnimationFrame 等浏览器能力，但不能读取编辑器或项目数据。"
+        >
+          <textarea
+            className="ps-textarea canvas-code-input"
+            rows={16}
+            value={slide.html}
+            onChange={(e) => patch({ html: e.target.value })}
+            spellCheck={false}
+            aria-label="Canvas 组件的 HTML 代码"
+          />
+        </Field>
+      </section>
+      <section className="panel-section">
+        <div className="section-title">入场动画</div>
+        <AnimationSelect value={slide.animation} onChange={(value) => patch({ animation: value })} />
+      </section>
+    </>
+  );
+}

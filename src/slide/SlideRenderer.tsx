@@ -1,0 +1,898 @@
+import {
+  Fragment,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react';
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  File as FileIcon,
+  FileCode2,
+  FileJson,
+  FilePlus2,
+  FileText,
+  Folder,
+  FolderGit2,
+  FolderOpen,
+  RefreshCw,
+  Trash2,
+} from 'lucide-react';
+import type {
+  CanvasSlide,
+  AnimationDefaults,
+  CommitFile,
+  CommitFileStatus,
+  CommitSlide,
+  Slide,
+  TerminalSlide,
+  TextSlide,
+} from '../shared/types';
+import { DEFAULT_ANIMATION_DEFAULTS } from '../shared/types';
+import type { Appearance, ThemeFamilyId } from '../shared/themes';
+import { DEFAULT_APPEARANCE, DEFAULT_THEME, themeCssVars } from '../shared/themes';
+import { fileStatusLabel } from '../shared/defaults';
+import {
+  activeTreePath,
+  baseName,
+  includedFiles,
+  resolveZoomScale,
+  splitOutputLines,
+  type CommitSnapshot,
+  type DisplayLine,
+  type FileEventKind,
+  type SlideSnapshot,
+  type TerminalSnapshot,
+} from '../shared/program';
+import { highlightLines } from '../shared/highlight';
+import { languageLabel } from '../shared/languages';
+import { ancestorDirectories, buildFileTree, parseGeneratedPaths, type TreeNode } from '../shared/tree';
+import { MarkdownView } from '../shared/markdown';
+
+export interface SlideMeta {
+  index: number;
+  total: number;
+}
+
+export interface SlideRendererProps {
+  slide: Slide;
+  snapshot: SlideSnapshot;
+  meta?: SlideMeta;
+  animateIn?: boolean;
+  /** Supplied only when the user can switch the displayed file (editing). */
+  onSelectFile?: (includedIndex: number) => void;
+  theme?: ThemeFamilyId;
+  appearance?: Appearance;
+  defaults?: AnimationDefaults;
+}
+
+function pad2(n: number): string {
+  return String(Math.max(0, n)).padStart(2, '0');
+}
+
+function formatDate(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return `${d.getFullYear()}.${pad2(d.getMonth() + 1)}.${pad2(d.getDate())}`;
+}
+
+function kindClassForAnimation(slide: Slide, animateIn: boolean | undefined): string {
+  if (!animateIn || slide.animation === 'none') return '';
+  return `ps-enter-${slide.animation}`;
+}
+
+export function SlideRenderer({
+  slide,
+  snapshot,
+  meta = { index: 0, total: 1 },
+  animateIn = false,
+  onSelectFile,
+  theme = DEFAULT_THEME,
+  appearance = DEFAULT_APPEARANCE,
+  defaults = DEFAULT_ANIMATION_DEFAULTS,
+}: SlideRendererProps) {
+  let body: ReactNode;
+  switch (slide.kind) {
+    case 'commit':
+      body = (
+        <CommitView
+          slide={slide}
+          snapshot={snapshot as CommitSnapshot}
+          meta={meta}
+          onSelectFile={onSelectFile}
+          defaults={defaults}
+        />
+      );
+      break;
+    case 'terminal':
+      body = <TerminalView slide={slide} snapshot={snapshot as TerminalSnapshot} />;
+      break;
+    case 'text':
+      body = <TextView slide={slide} />;
+      break;
+    case 'canvas':
+      body = <CanvasView slide={slide} />;
+      break;
+  }
+  return (
+    <div
+      className={`ps-slide ps-kind-${slide.kind} ${kindClassForAnimation(slide, animateIn)}`}
+      data-slide-id={slide.id}
+      data-theme={theme}
+      data-appearance={appearance}
+      style={themeCssVars(theme, appearance) as CSSProperties}
+    >
+      {body}
+      {slide.kind !== 'canvas' && <SlideFooter meta={meta} />}
+    </div>
+  );
+}
+
+function SlideFooter({ meta }: { meta: SlideMeta }) {
+  return (
+    <footer className="ps-footer">
+      <span className="ps-footer-brand">
+        <span className="ps-footer-glyph">{'{'}</span>
+        PROGSLIDE
+      </span>
+      <span className="ps-footer-index">
+        {pad2(meta.index + 1)} <i>/</i> {pad2(meta.total)}
+      </span>
+    </footer>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Commit slide
+// ---------------------------------------------------------------------------
+
+function CommitView({
+  slide,
+  snapshot,
+  meta,
+  onSelectFile,
+  defaults,
+}: {
+  slide: CommitSlide;
+  snapshot: CommitSnapshot;
+  meta: SlideMeta;
+  onSelectFile?: (includedIndex: number) => void;
+  defaults: AnimationDefaults;
+}) {
+  const files = useMemo(() => includedFiles(slide), [slide]);
+  const activeIndex = snapshot.activeFileIndex;
+  const active = activeIndex >= 0 && activeIndex < files.length ? files[activeIndex] : null;
+  const highlighted = useMemo(
+    () => (active ? highlightLines(snapshot.lines.map((l) => l.text), active.language) : []),
+    [active, snapshot.lines],
+  );
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const prevFocusRef = useRef<string | null>(null);
+  const focusLensOn = slide.focusLens !== false;
+  const zoomScale = resolveZoomScale(slide, defaults);
+  const activeHunk = focusLensOn ? snapshot.focusHunk : null;
+  const focusLine = snapshot.focusLineId
+    ? snapshot.lines.find((line) => line.id === snapshot.focusLineId)
+    : undefined;
+  const focusIndex = focusLine ? snapshot.lines.findIndex((line) => line.id === focusLine.id) : -1;
+  const focusingLine = !!active && focusLensOn && focusIndex >= 0;
+  const focusTextLength = focusLine?.text.length ?? -1;
+  const lineInHunk = (line: DisplayLine): boolean => {
+    if (!activeHunk || !line.id) return false;
+    const index = Number(line.id.slice(1));
+    if (!Number.isFinite(index)) return false;
+    return line.id[0] === 'o'
+      ? index >= activeHunk.oldStart && index < activeHunk.oldEnd
+      : index >= activeHunk.newStart && index < activeHunk.newEnd;
+  };
+  const hunkFirstLine = activeHunk ? snapshot.lines.find(lineInHunk) : undefined;
+  const scrollTargetId = snapshot.focusLineId ?? hunkFirstLine?.id ?? null;
+  const visibleTabs = files
+    .map((file, i) => ({ file, i }))
+    .filter(({ i }) => (snapshot.fileStatuses[i] ?? 'pending') !== 'pending');
+  const headline = slide.headline || slide.commit.subject || 'Git 提交';
+  const titleSize = headline.length > 112 ? 24 : headline.length > 72 ? 28 : headline.length > 46 ? 32 : 36;
+  const caption = (slide.caption || '').replace(/\s+/g, ' ').trim();
+  const initials = (slide.commit.author || '?').trim().slice(0, 1).toUpperCase() || '?';
+
+  useLayoutEffect(() => {
+    const v = viewportRef.current;
+    prevFocusRef.current = null;
+    if (v) v.scrollTop = 0;
+  }, [snapshot.activeFileIndex]);
+
+  useLayoutEffect(() => {
+    const v = viewportRef.current;
+    if (!v || !scrollTargetId) return;
+    let disposed = false;
+    const keepVisible = (recenter: boolean) => {
+      if (disposed) return;
+      const row = v.querySelector<HTMLElement>(`[data-line-id="${scrollTargetId}"]`);
+      if (!row) return;
+      const rr = row.getBoundingClientRect();
+      const vr = v.getBoundingClientRect();
+      const topPad = 30;
+      const bottomPad = 46;
+      if (recenter) {
+        // Center the new focus line/hunk with an immediate scroll. Smooth
+        // scrolling can lag behind a fast typewriter and leave the caret
+        // outside the viewport, so focus tracking must stay synchronous.
+        const desiredTop = vr.top + Math.min(118, Math.max(topPad, vr.height * 0.36));
+        v.scrollTop = Math.max(0, v.scrollTop + rr.top - desiredTop);
+        const after = row.getBoundingClientRect();
+        const vr2 = v.getBoundingClientRect();
+        if (after.top < vr2.top + 12) {
+          v.scrollTop = Math.max(0, v.scrollTop - (vr2.top + 12 - after.top));
+        }
+      } else if (rr.bottom > vr.bottom - bottomPad) {
+        // The line grew a wrapped row, or the hunk zoom transition pushed it
+        // down: move the viewport just enough to keep the caret row inside.
+        v.scrollTop += rr.bottom - (vr.bottom - bottomPad);
+      } else if (rr.top < vr.top + topPad) {
+        v.scrollTop = Math.max(0, v.scrollTop - (vr.top + topPad - rr.top));
+      }
+    };
+    const isNewTarget = prevFocusRef.current !== scrollTargetId;
+    prevFocusRef.current = scrollTargetId;
+    // Layout effect: correct the scroll position before the browser paints the
+    // next typed character or the new Hunk size, so no frame paints off-screen.
+    keepVisible(isNewTarget);
+    const afterLayout = requestAnimationFrame(() => keepVisible(false));
+    const row = v.querySelector<HTMLElement>(`[data-line-id="${scrollTargetId}"]`);
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => keepVisible(false)) : null;
+    if (observer) {
+      observer.observe(v);
+      if (row) observer.observe(row);
+    }
+    // If the user wheels away mid-playback, bring the active line back at once.
+    const onScroll = () => keepVisible(false);
+    v.addEventListener('scroll', onScroll, { passive: true });
+    const timers = [
+      window.setTimeout(() => keepVisible(false), 180),
+      window.setTimeout(() => keepVisible(false), 420),
+    ];
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(afterLayout);
+      observer?.disconnect();
+      v.removeEventListener('scroll', onScroll);
+      for (const timer of timers) window.clearTimeout(timer);
+    };
+  }, [scrollTargetId, focusTextLength, snapshot.lines.length, snapshot.activeFileIndex, activeHunk?.index, zoomScale]);
+
+  const lineNumberWidth = Math.max(40, 20 + String(Math.max(1, snapshot.lines.length)).length * 9);
+
+  return (
+    <div className="commit-view">
+      <div className="commit-topline">
+        <div className="commit-crumb">
+          <span className="ps-mini-mark">{'</>'}</span>
+          <span className="commit-repo">{slide.commit.repoName || 'repository'}</span>
+          <span className="crumb-sep">/</span>
+          <span className="commit-kind">COMMIT</span>
+        </div>
+        <div className="commit-top-right">
+          <span className="commit-hash">#{slide.commit.shortHash}</span>
+          <span className="commit-counter">
+            {pad2(meta.index + 1)} / {pad2(meta.total)}
+          </span>
+        </div>
+      </div>
+
+      <header className="commit-header">
+        <h1 className="commit-headline" style={{ fontSize: titleSize }} title={headline}>
+          {headline}
+        </h1>
+        {caption && (
+          <p className="commit-caption" title={slide.caption}>
+            {caption}
+          </p>
+        )}
+        <div className="commit-meta">
+          <span className="commit-avatar" aria-hidden="true">
+            {initials}
+          </span>
+          <span className="commit-author">{slide.commit.author}</span>
+          <span className="meta-dot" />
+          <span>{formatDate(slide.commit.date)}</span>
+          <span className="meta-dot" />
+          <span>{files.length} 个文件</span>
+          {slide.pauseMode === 'file' || slide.pauseMode === 'hunk' || slide.pauseMode === 'function' || slide.pauseMode === 'line' ? (
+            <>
+              <span className="meta-dot" />
+              <span className="meta-pacing">空格确认断点 · 按{slide.pauseMode === 'hunk' ? ' Hunk' : slide.pauseMode === 'line' ? '行' : slide.pauseMode === 'function' ? '函数' : '文件'}</span>
+            </>
+          ) : null}
+        </div>
+      </header>
+
+      <div className="commit-workspace">
+        <FileExplorer slide={slide} snapshot={snapshot} onSelectFile={onSelectFile} />
+        <section className="code-panel" aria-label="代码变化">
+          <div className="file-tabs" role="tablist" aria-label="文件标签">
+            {files.length === 0 ? (
+              <span className="tabs-empty">没有纳入演示的文件</span>
+            ) : (
+              visibleTabs.map(({ file, i }) => {
+                const phase = snapshot.fileStatuses[i] ?? 'pending';
+                const isActive = i === activeIndex;
+                return (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    key={file.id}
+                    className={`file-tab ${isActive ? 'is-active' : ''} tab-${phase}`}
+                    title={`${file.oldPath !== file.path ? `${file.oldPath} → ` : ''}${file.path}`}
+                    onClick={() => onSelectFile?.(i)}
+                    style={{ cursor: onSelectFile ? 'pointer' : 'default' }}
+                  >
+                    <span className={`tab-status st-${file.status}`}>{fileStatusLabel(file.status)}</span>
+                    <span className="tab-name">{baseName(file.path)}</span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+          <div className="code-meta">
+            {active ? (
+              <>
+                <span className="code-path" title={active.oldPath !== active.path ? `${active.oldPath} → ${active.path}` : active.path}>
+                  {active.oldPath !== active.path && <span className="code-oldpath">{active.oldPath} → </span>}
+                  {active.oldPath !== active.path ? active.path : active.path}
+                </span>
+                <span className="code-meta-right">
+                  {activeHunk && (
+                    <span className="code-focus-chip">
+                      <span className="focus-pulse" />
+                      聚焦 Hunk {activeHunk.index + 1}/{activeHunk.total}
+                      {focusingLine ? ` · L${focusIndex + 1}` : ''}
+                    </span>
+                  )}
+                  <span className="code-lang">{languageLabel(active.language)}</span>
+                </span>
+              </>
+            ) : (
+              <span className="code-path code-path-empty">等待文件</span>
+            )}
+          </div>
+          <div
+            className={`code-viewport ${activeHunk ? 'has-hunk-zoom' : ''}`}
+            ref={viewportRef}
+            style={{ '--hunk-zoom': zoomScale } as CSSProperties}
+          >
+            {active && snapshot.lines.length > 0 ? (
+              <div className="code-lines code-file-enter" role="presentation" key={`file-${activeIndex}`}>
+                {snapshot.lines.map((line, i) => {
+                  const chunks = highlighted[i] ?? [];
+                  const isCursor = snapshot.cursorLineId === line.id;
+                  const isFocus = focusingLine && i === focusIndex;
+                  const inHunk = !!activeHunk && lineInHunk(line);
+                  return (
+                    <div
+                      key={line.id}
+                      data-line-id={line.id}
+                      className={`code-line ln-${line.kind} ${isCursor ? 'is-cursor' : ''} ${isFocus ? 'is-focus' : ''} ${inHunk ? 'in-focus-hunk' : ''}`}
+                    >
+                      <span className="code-ln" style={{ width: lineNumberWidth }}>
+                        {i + 1}
+                      </span>
+                      <span className="code-text">
+                        {chunks.length === 0
+                          ? '\u200b'
+                          : chunks.map((chunk, j) => (
+                              <span
+                                key={j}
+                                className={chunk.types
+                                  .map((t) => `tok-${t.replace(/[^a-zA-Z0-9_-]/g, '')}`)
+                                  .join(' ')}
+                              >
+                                {chunk.text}
+                              </span>
+                            ))}
+                        {isCursor && <span className="code-caret" aria-hidden="true" />}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : active ? (
+              <div className="code-empty code-file-enter" key={`file-empty-${activeIndex}`}>
+                <div className="code-empty-icon">
+                  <FileText size={26} strokeWidth={1.5} />
+                </div>
+                <div className="code-empty-title">
+                  {active.status === 'deleted' && snapshot.fileStatuses[activeIndex] === 'done'
+                    ? '这个文件已在此提交中删除'
+                    : snapshot.fileStatuses[activeIndex] === 'editing'
+                      ? '空文件 · 等待输入…'
+                      : '空文件'}
+                </div>
+                <div className="code-empty-sub">
+                  {active.status === 'deleted' ? '左侧文件树中已不再包含它。' : '输入第一个字符后，行号会从 1 开始。'}
+                </div>
+              </div>
+            ) : (
+              <div className="code-empty">
+                <div className="code-empty-icon">
+                  <FileCode2 size={28} strokeWidth={1.4} />
+                </div>
+                <div className="code-empty-title">这一页还没有可展示的文件</div>
+                <div className="code-empty-sub">在右侧“文件”里勾选要展示变更，或导入更多提交。</div>
+              </div>
+            )}
+          </div>
+          {snapshot.fileEvent && active && snapshot.fileEvent.index === activeIndex && (
+            <FileEventCard
+              key={`${snapshot.fileEvent.kind}:${active.path}`}
+              kind={snapshot.fileEvent.kind}
+              file={active}
+            />
+          )}
+          {snapshot.fileSwitch && active && files[snapshot.fileSwitch.to] && files[snapshot.fileSwitch.from] && (
+            <FileSwitchCard
+              key={`switch-${snapshot.fileSwitch.from}-${snapshot.fileSwitch.to}`}
+              from={files[snapshot.fileSwitch.from]}
+              to={files[snapshot.fileSwitch.to]}
+            />
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}
+
+const FILE_EVENT_META: Record<
+  FileEventKind,
+  { kicker: string; title: string; note: string; icon: ReactNode }
+> = {
+  created: {
+    kicker: 'FILE CREATED',
+    title: '新建文件',
+    note: '写入项目文件树',
+    icon: <FilePlus2 size={27} strokeWidth={1.65} />,
+  },
+  deleting: {
+    kicker: 'FILE DELETED',
+    title: '删除文件',
+    note: '从项目中移除',
+    icon: <Trash2 size={25} strokeWidth={1.7} />,
+  },
+  renaming: {
+    kicker: 'FILE RENAMED',
+    title: '重命名文件',
+    note: '切换文件路径',
+    icon: <RefreshCw size={25} strokeWidth={1.7} />,
+  },
+};
+
+function FileEventCard({ kind, file }: { kind: FileEventKind; file: CommitFile }) {
+  const meta = FILE_EVENT_META[kind];
+  return (
+    <div className={`file-event-layer fe-${kind}`} aria-live="polite">
+      <div className="file-event-card">
+        <span className="file-event-icon">{meta.icon}</span>
+        <div className="file-event-copy">
+          <span className="file-event-kicker">{meta.kicker}</span>
+          <strong>{meta.title}</strong>
+          <span className="file-event-path" title={file.oldPath !== file.path ? `${file.oldPath} → ${file.path}` : file.path}>
+            {kind === 'renaming' ? (
+              <>
+                <i>{file.oldPath}</i>
+                <b>→</b>
+                <span>{file.path}</span>
+              </>
+            ) : (
+              file.path
+            )}
+          </span>
+          <span className="file-event-note">{meta.note}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function FileSwitchCard({ from, to }: { from: CommitFile; to: CommitFile }) {
+  return (
+    <div className="file-switch-layer" aria-live="polite">
+      <div className="file-switch-card">
+        <span className="file-switch-icon">
+          <FileCode2 size={20} strokeWidth={1.7} />
+        </span>
+        <div className="file-switch-copy">
+          <span className="file-switch-kicker">SWITCHING FILE</span>
+          <strong>切换文件</strong>
+          <span className="file-switch-path">
+            <i>{baseName(from.path)}</i>
+            <b>→</b>
+            <span>{to.path}</span>
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function fileIconFor(name: string) {
+  const lower = name.toLowerCase();
+  if (/\.(ts|tsx|js|jsx|mjs|cjs|rs|py|go|java|c|cc|cpp|h|hpp|cs|rb|swift|kt|php|sh|bash|zsh)$/.test(lower)) {
+    return <FileCode2 size={14} strokeWidth={1.7} />;
+  }
+  if (/\.(json|jsonc|toml|yaml|yml)$/.test(lower)) return <FileJson size={14} strokeWidth={1.7} />;
+  if (/\.(md|mdx|txt|rst|adoc)$/.test(lower)) return <FileText size={14} strokeWidth={1.7} />;
+  return <FileIcon size={14} strokeWidth={1.7} />;
+}
+
+function collectDirPaths(nodes: TreeNode[], out: string[] = []): string[] {
+  for (const n of nodes) {
+    if (n.type === 'dir') {
+      out.push(n.path);
+      collectDirPaths(n.children, out);
+    }
+  }
+  return out;
+}
+
+function FileExplorer({
+  slide,
+  snapshot,
+  onSelectFile,
+}: {
+  slide: CommitSlide;
+  snapshot: CommitSnapshot;
+  onSelectFile?: (includedIndex: number) => void;
+}) {
+  const files = useMemo(() => includedFiles(slide), [slide]);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const tree = useMemo(() => buildFileTree(snapshot.treePaths), [snapshot.treePaths]);
+  const allDirs = useMemo(() => collectDirPaths(tree), [tree]);
+  const autoExpand = useMemo(() => {
+    if (snapshot.treePaths.length <= 32) return new Set(allDirs);
+    const relevant = [...files.flatMap((f) => [f.oldPath, f.path]), ...snapshot.treePaths.slice(0, 32)];
+    return ancestorDirectories(relevant);
+  }, [allDirs, files, snapshot.treePaths]);
+  const [customExpand, setCustomExpand] = useState<Set<string> | null>(null);
+  const expanded = customExpand ?? autoExpand;
+  const activePath = activeTreePath(slide, snapshot);
+  const activeFile = snapshot.activeFileIndex >= 0 ? files[snapshot.activeFileIndex] : undefined;
+  const activeEditing = snapshot.activeFileIndex >= 0 && snapshot.fileStatuses[snapshot.activeFileIndex] === 'editing';
+  const lifecycleKind: FileEventKind | null =
+    activeFile && activeEditing
+      ? activeFile.status === 'added'
+        ? 'created'
+        : activeFile.status === 'deleted'
+          ? 'deleting'
+          : activeFile.status === 'renamed'
+            ? 'renaming'
+            : null
+      : null;
+
+  const badgeByPath = useMemo(() => {
+    const map = new Map<string, { label: string; status: CommitFileStatus }>();
+    files.forEach((file, i) => {
+      const phase = snapshot.fileStatuses[i];
+      if (phase === 'pending') return;
+      const path = phase !== 'done' && (file.status === 'deleted' || file.status === 'renamed') ? file.oldPath : file.path;
+      map.set(path, { label: fileStatusLabel(file.status), status: file.status });
+    });
+    return map;
+  }, [files, snapshot.fileStatuses]);
+
+  const selectableIndex = useMemo(() => {
+    const map = new Map<string, number>();
+    files.forEach((file, i) => {
+      map.set(file.path, i);
+      if (file.status === 'renamed') map.set(file.oldPath, i);
+    });
+    return map;
+  }, [files]);
+
+  useEffect(() => {
+    const container = scrollRef.current;
+    if (!container) return;
+    const row = container.querySelector<HTMLElement>('.file-row.is-active');
+    if (!row) return;
+    const top = row.offsetTop;
+    const bottom = top + row.offsetHeight;
+    if (top < container.scrollTop + 4) container.scrollTop = Math.max(0, top - 4);
+    else if (bottom > container.scrollTop + container.clientHeight - 4) {
+      container.scrollTop = bottom - container.clientHeight + 8;
+    }
+  }, [activePath, expanded, snapshot.treePaths]);
+
+  const toggleDir = (path: string) => {
+    setCustomExpand((prev) => {
+      const next = new Set(prev ?? autoExpand);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+  };
+
+  const renderNodes = (nodes: TreeNode[], depth: number): ReactNode =>
+    nodes.map((node) => {
+      if (node.type === 'dir') {
+        const open = expanded.has(node.path);
+        return (
+          <Fragment key={`d:${node.path}`}>
+            <button
+              type="button"
+              className="file-row file-dir"
+              style={{ paddingLeft: 10 + depth * 14 }}
+              onClick={() => toggleDir(node.path)}
+              aria-expanded={open}
+            >
+              <span className="tree-chev">
+                {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+              </span>
+              <span className="tree-icon folder-icon">{open ? <FolderOpen size={14} strokeWidth={1.7} /> : <Folder size={14} strokeWidth={1.7} />}</span>
+              <span className="tree-name">{node.name}</span>
+            </button>
+            {open && renderNodes(node.children, depth + 1)}
+          </Fragment>
+        );
+      }
+      const badge = badgeByPath.get(node.path);
+      const isActive = node.path === activePath;
+      const lifecycleClass = isActive && lifecycleKind ? `is-${lifecycleKind}` : '';
+      const index = selectableIndex.get(node.path);
+      const clickable = !!onSelectFile && index !== undefined;
+      return (
+        <button
+          type="button"
+          key={`f:${node.path}`}
+          className={`file-row file-leaf ${isActive ? 'is-active' : ''} ${lifecycleClass}`}
+          style={{ paddingLeft: 10 + depth * 14, cursor: clickable ? 'pointer' : 'default' }}
+          title={node.path}
+          onClick={() => {
+            if (clickable) onSelectFile?.(index);
+          }}
+          aria-current={isActive ? 'true' : undefined}
+        >
+          <span className="tree-chev" />
+          <span className="tree-icon">{fileIconFor(node.name)}</span>
+          <span className="tree-name">{node.name}</span>
+          {badge && <span className={`tree-badge sb-${badge.status}`}>{badge.label}</span>}
+        </button>
+      );
+    });
+
+  return (
+    <aside className="explorer" aria-label="文件树">
+      <div className="explorer-head">
+        <div className="explorer-title-wrap">
+          <span className="explorer-eyebrow">EXPLORER</span>
+          <span className="explorer-repo" title={slide.commit.repoName}>
+            {slide.commit.repoName || 'repository'}
+          </span>
+        </div>
+        <span className="explorer-count" title="文件总数">
+          {snapshot.treePaths.length}
+        </span>
+      </div>
+      <div className="file-tree-scroll" ref={scrollRef}>
+        {snapshot.treePaths.length === 0 ? (
+          <div className="tree-empty">这个版本还没有文件</div>
+        ) : (
+          <div className="file-tree">{renderNodes(tree, 0)}</div>
+        )}
+      </div>
+      <div className="explorer-foot">
+        <span className="legend-dot st-modified" /> M 修改
+        <span className="legend-dot st-added" /> A 新增
+        <span className="legend-dot st-deleted" /> D 删除
+      </div>
+    </aside>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Terminal slide
+// ---------------------------------------------------------------------------
+
+function outputLineClass(line: string): string {
+  if (/\b(error|fatal|failed|panic|exception)\b/i.test(line)) return 'is-error';
+  if (/\b(warn(?:ing)?|deprecated)\b/i.test(line)) return 'is-warn';
+  if (/(created|compiling|finished|success|generated|building|running)\b/i.test(line)) return 'is-ok';
+  return '';
+}
+
+function TerminalView({ slide, snapshot }: { slide: TerminalSlide; snapshot: TerminalSnapshot }) {
+  const outputLines = useMemo(() => splitOutputLines(slide.output), [slide.output]);
+  const generated = useMemo(() => parseGeneratedPaths(slide.generatedFiles), [slide.generatedFiles]);
+  const visibleOutput = outputLines.slice(0, snapshot.outputCount);
+  const visibleGenerated = generated.slice(0, snapshot.generatedCount);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const isTypingCommand = snapshot.commandText.length < slide.command.length;
+
+  useEffect(() => {
+    const el = bodyRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [snapshot.commandText, snapshot.outputCount]);
+
+  return (
+    <div className="terminal-slide">
+      <header className="terminal-head">
+        <div className="eyebrow-line">
+          <span className="eyebrow-square" />
+          TERMINAL SESSION
+        </div>
+        {slide.title && <h1>{slide.title}</h1>}
+      </header>
+      <div className={`terminal-layout ${generated.length > 0 ? 'has-files' : ''}`}>
+        <div className="terminal-window">
+          <div className="terminal-titlebar">
+            <span className="terminal-dots" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </span>
+            <span className="terminal-titlebar-label">
+              <span className="titlebar-cwd">{slide.cwd || '~'}</span>
+              <span className="titlebar-sep">—</span>
+              <span>shell</span>
+            </span>
+            <span className="terminal-titlebar-spacer" />
+          </div>
+          <div className="terminal-body" ref={bodyRef}>
+            <div className="terminal-command-line">
+              {slide.cwd ? <span className="terminal-cwd">{slide.cwd}</span> : null}
+              <span className="terminal-prompt">{slide.prompt}</span>
+              <span className="terminal-typed">
+                {snapshot.commandText}
+                {isTypingCommand && <span className="terminal-caret" aria-hidden="true" />}
+              </span>
+            </div>
+            <div className="terminal-output" aria-live="polite">
+              {visibleOutput.map((line, i) => (
+                <div key={i} className={`terminal-output-line ${outputLineClass(line)}`}>
+                  {line || '\u00a0'}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {generated.length > 0 && (
+          <aside className="generated-panel">
+            <div className="generated-head">
+              <div className="generated-eyebrow">
+                <FolderGit2 size={14} strokeWidth={1.8} />
+                GENERATED FILES
+              </div>
+              <div className="generated-title-row">
+                <h2>{slide.generatedTitle || '生成的文件'}</h2>
+                <span className="generated-count">
+                  {snapshot.generatedCount}
+                  <i> / {generated.length}</i>
+                </span>
+              </div>
+            </div>
+            <div className="generated-tree">
+              <GeneratedTree nodes={buildFileTree(visibleGenerated)} depth={0} />
+            </div>
+            <div className="generated-foot">
+              <Check size={13} strokeWidth={2.2} />
+              {snapshot.generatedCount >= generated.length ? '文件系统已更新' : '正在写入文件…'}
+            </div>
+          </aside>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function GeneratedTree({ nodes, depth }: { nodes: TreeNode[]; depth: number }) {
+  return (
+    <>
+      {nodes.map((node) => {
+        if (node.type === 'dir') {
+          return (
+            <Fragment key={`gd:${node.path}`}>
+              <div className="gen-row gen-dir" style={{ paddingLeft: 8 + depth * 16 }}>
+                <ChevronDown size={11} />
+                <Folder size={13} strokeWidth={1.7} />
+                <span>{node.name}</span>
+              </div>
+              <GeneratedTree nodes={node.children} depth={depth + 1} />
+            </Fragment>
+          );
+        }
+        return (
+          <div className="gen-row gen-file" style={{ paddingLeft: 8 + depth * 16 + 15 }} key={`gf:${node.path}`}>
+            {fileIconFor(node.name)}
+            <span>{node.name}</span>
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Text slide
+// ---------------------------------------------------------------------------
+
+function TextView({ slide }: { slide: TextSlide }) {
+  if (slide.layout === 'hero') {
+    return (
+      <div className="text-slide text-hero">
+        <div className="hero-inner">
+          <div className="hero-kicker">
+            <span className="hero-kicker-line" />
+            A STORY IN CODE
+          </div>
+          {slide.title && <h1 className="hero-title">{slide.title}</h1>}
+          <MarkdownView source={slide.markdown} className="hero-markdown" />
+        </div>
+        <div className="hero-orbit orbit-a" aria-hidden="true" />
+        <div className="hero-orbit orbit-b" aria-hidden="true" />
+      </div>
+    );
+  }
+  return (
+    <div className="text-slide text-content">
+      <div className="text-content-inner">
+        <div className="eyebrow-line">
+          <span className="eyebrow-square" />
+          A NOTE
+        </div>
+        {slide.title && <h1 className="content-title">{slide.title}</h1>}
+        <div className="content-rule" />
+        <MarkdownView source={slide.markdown} className="content-markdown" />
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Canvas slide
+// ---------------------------------------------------------------------------
+
+export function buildCanvasDocument(html: string): string {
+  const trimmed = html.trim();
+  if (/^<!doctype\s+html/i.test(trimmed) || /^<html[\s>]/i.test(trimmed)) return trimmed;
+  return [
+    '<!doctype html>',
+    '<html lang="zh-CN">',
+    '<head>',
+    '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    '<style>html,body{margin:0;padding:0;width:100%;height:100%;}body{overflow:hidden;}</style>',
+    '</head>',
+    '<body>',
+    html,
+    '</body>',
+    '</html>',
+  ].join('\n');
+}
+
+function CanvasView({ slide }: { slide: CanvasSlide }) {
+  const doc = useMemo(() => buildCanvasDocument(slide.html), [slide.html]);
+  const hasTitle = slide.title.trim().length > 0;
+  const style: CSSProperties = {};
+  return (
+    <div className={`canvas-view ${hasTitle ? 'has-title' : ''}`} style={style}>
+      {hasTitle && (
+        <div className="canvas-heading">
+          <span className="canvas-kicker">CANVAS COMPONENT</span>
+          <h1>{slide.title}</h1>
+        </div>
+      )}
+      <div className="canvas-embed">
+        <iframe
+          sandbox="allow-scripts"
+          srcDoc={doc}
+          title={slide.title || '自定义 HTML / Canvas 组件'}
+          tabIndex={-1}
+        />
+      </div>
+    </div>
+  );
+}

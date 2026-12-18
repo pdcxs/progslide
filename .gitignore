@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.progslide-data/
+.vite/
+*.log
+test-results/
+.demo-tmp/
+.npm-cache/
+.tmp-gitcheck/
+/demo/pulse-source/.git/

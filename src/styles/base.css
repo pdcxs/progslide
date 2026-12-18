@@ -1,0 +1,132 @@
+:root {
+  color-scheme: dark;
+  --bg-0: #070c11;
+  --bg-1: #0b1218;
+  --bg-2: #101a22;
+  --panel: #0d171e;
+  --panel-soft: #101c24;
+  --line: rgba(171, 202, 190, 0.14);
+  --line-soft: rgba(171, 202, 190, 0.085);
+  --ink: #edf4ef;
+  --ink-dim: #a5b9b3;
+  --ink-muted: #7d948e;
+  --ink-faint: #5d7470;
+  --lime: #c5f36a;
+  --lime-strong: #d7ff86;
+  --lime-soft: rgba(197, 243, 106, 0.11);
+  --cyan: #69dbe8;
+  --coral: #ff8977;
+  --amber: #ffc878;
+  --font-ui: 'Manrope Variable', 'Manrope', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', 'Cascadia Code', Consolas, 'SFMono-Regular', monospace;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  min-height: 100%;
+}
+
+html {
+  background: var(--bg-0);
+}
+
+body {
+  background: var(--bg-0);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+}
+
+input,
+textarea,
+select {
+  outline: none;
+}
+
+::selection {
+  background: rgba(197, 243, 106, 0.24);
+  color: #fff;
+}
+
+:focus-visible {
+  outline: 2px solid var(--lime);
+  outline-offset: 2px;
+}
+
+a {
+  color: inherit;
+}
+
+svg {
+  display: block;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(130, 161, 150, 0.36) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(130, 161, 150, 0.32);
+  border-radius: 99px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.stage-frame {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.stage-frame-artboard {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  margin-left: -640px;
+  margin-top: -360px;
+  flex: none;
+  transform-origin: center center;
+  overflow: hidden;
+}

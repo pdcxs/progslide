@@ -1,0 +1,215 @@
+import type { Appearance, ThemeFamilyId } from './themes';
+
+export type SlideKind = 'commit' | 'terminal' | 'text' | 'canvas';
+
+export type EntranceAnimation = 'none' | 'fade' | 'slide-up' | 'zoom';
+
+export interface AnimationDefaults {
+  /** Default characters-per-second for slides that follow the global value. */
+  typingSpeed: number;
+  /** Multiplier for the currently focused hunk's code size (1.2 = 120%). */
+  zoomScale: number;
+}
+
+export const DEFAULT_ANIMATION_DEFAULTS: AnimationDefaults = {
+  typingSpeed: 10,
+  zoomScale: 1.2,
+};
+
+export interface SlideBase {
+  id: string;
+  kind: SlideKind;
+  animation: EntranceAnimation;
+  /** When true, a presentation waits at the initial frame until Space starts the first animation. */
+  startOnSpace: boolean;
+}
+
+export type CommitFileStatus = 'added' | 'modified' | 'deleted' | 'renamed';
+
+/** How a file is revealed. `inherit` means "use the slide-level setting". */
+export type FileTypingMode = 'inherit' | 'typing' | 'instant';
+
+/** auto = new files appear whole, edited files are typed out. */
+export type TypingMode = 'auto' | 'typing' | 'instant';
+
+export type PauseMode = 'line' | 'function' | 'file' | 'hunk';
+
+export interface CommitFile {
+  id: string;
+  /** Path after the commit. For deletions this is the deleted path. */
+  path: string;
+  /** Path before the commit. Same as `path` except for renames. */
+  oldPath: string;
+  status: CommitFileStatus;
+  oldContent: string;
+  newContent: string;
+  language: string;
+  included: boolean;
+  mode: FileTypingMode;
+}
+
+export interface CommitMeta {
+  hash: string;
+  shortHash: string;
+  subject: string;
+  body: string;
+  author: string;
+  email: string;
+  date: string;
+  parents: string[];
+  repoName: string;
+}
+
+export interface OmittedFile {
+  path: string;
+  reason: string;
+}
+
+export interface CommitSlide extends SlideBase {
+  kind: 'commit';
+  headline: string;
+  caption: string;
+  commit: CommitMeta;
+  files: CommitFile[];
+  treeBefore: string[];
+  treeAfter: string[];
+  treeTruncated?: boolean;
+  omitted: OmittedFile[];
+  typingMode: TypingMode;
+  /** Characters per second; null/undefined means "follow the project default". */
+  typingSpeed: number | null;
+  /** Current-hunk zoom multiplier; null/undefined means "follow the project default". */
+  zoomScale: number | null;
+  pauseMode: PauseMode;
+  /** Highlight, scroll and enlarge the currently changing code region. */
+  focusLens: boolean;
+}
+
+export interface TerminalSlide extends SlideBase {
+  kind: 'terminal';
+  title: string;
+  prompt: string;
+  cwd: string;
+  command: string;
+  output: string;
+  commandMode: 'typing' | 'instant';
+  outputMode: 'lines' | 'instant';
+  /** Characters per second; null/undefined means "follow the project default". */
+  typingSpeed: number | null;
+  generatedTitle: string;
+  /** One generated path per line. Rendered as a small file tree. */
+  generatedFiles: string;
+}
+
+export interface TextSlide extends SlideBase {
+  kind: 'text';
+  title: string;
+  markdown: string;
+  layout: 'hero' | 'content';
+}
+
+export interface CanvasSlide extends SlideBase {
+  kind: 'canvas';
+  title: string;
+  html: string;
+}
+
+export type Slide = CommitSlide | TerminalSlide | TextSlide | CanvasSlide;
+
+export interface ProjectSource {
+  repoName?: string;
+  repoPath?: string;
+}
+
+export interface Project {
+  version: 1;
+  id: string;
+  title: string;
+  subtitle: string;
+  createdAt: string;
+  updatedAt: string;
+  source: ProjectSource;
+  slides: Slide[];
+  /** Project-wide presentation palette: mainstream family + dark/light variant. */
+  theme: ThemeFamilyId;
+  appearance: Appearance;
+  /** Unified animation defaults; individual slides may override them. */
+  defaults: AnimationDefaults;
+  /** Versioned presentation defaults; v2 makes every slide pause before its first animation. */
+  behaviorVersion?: number;
+}
+
+export interface ProjectSummary {
+  id: string;
+  title: string;
+  subtitle: string;
+  slideCount: number;
+  updatedAt: string;
+  repoName?: string;
+  firstKind?: SlideKind;
+  theme?: ThemeFamilyId;
+  appearance?: Appearance;
+}
+
+export interface GitCommitSummary {
+  hash: string;
+  shortHash: string;
+  parents: string[];
+  author: string;
+  email: string;
+  date: string;
+  subject: string;
+  body: string;
+}
+
+export interface RepoInspect {
+  root: string;
+  name: string;
+  branch: string;
+  head: string;
+  commits: GitCommitSummary[];
+  totalCommits: number;
+  truncated: boolean;
+}
+
+export interface GitFilePayload {
+  path: string;
+  oldPath: string;
+  status: CommitFileStatus;
+  oldContent: string;
+  newContent: string;
+}
+
+export interface CommitPayload {
+  hash: string;
+  repoName: string;
+  commit: GitCommitSummary;
+  parent: string | null;
+  files: GitFilePayload[];
+  omitted: OmittedFile[];
+  treeBefore: string[];
+  treeAfter: string[];
+  treeTruncated: boolean;
+  changesTotal: number;
+}
+
+export const SLIDE_KIND_LABEL: Record<SlideKind, string> = {
+  commit: 'Git 提交',
+  terminal: '终端命令',
+  text: '文本卡片',
+  canvas: 'Canvas 组件',
+};
+
+export const PAUSE_MODE_LABEL: Record<PauseMode, string> = {
+  line: '按行',
+  function: '按函数',
+  file: '按文件',
+  hunk: '按 Hunk',
+};
+
+export const ENTRANCE_LABEL: Record<EntranceAnimation, string> = {
+  none: '无',
+  fade: '淡入',
+  'slide-up': '上滑',
+  zoom: '缩放',
+};

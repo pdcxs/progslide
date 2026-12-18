@@ -1,0 +1,1031 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const BROWSER_CANDIDATES = [
+  process.env.PROGSLIDE_E2E_BROWSER,
+  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+  'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+  '/usr/bin/google-chrome',
+  '/usr/bin/chromium',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+].filter(Boolean);
+const SYSTEM_BROWSER = BROWSER_CANDIDATES.find((candidate) => fs.existsSync(candidate));
+const OUT = path.join(ROOT, 'test-results', 'e2e');
+const DATA = path.join(ROOT, 'test-results', 'e2e-data');
+const LIFECYCLE_REPO = path.join(ROOT, 'test-results', 'e2e-lifecycle-source');
+const SCROLL_REPO = path.join(ROOT, 'test-results', 'e2e-scroll-source');
+const PORT = 8899;
+const BASE = `http://127.0.0.1:${PORT}`;
+
+fs.rmSync(OUT, { recursive: true, force: true });
+fs.rmSync(DATA, { recursive: true, force: true });
+fs.mkdirSync(OUT, { recursive: true });
+
+function makeLifecycleRepo() {
+  fs.rmSync(LIFECYCLE_REPO, { recursive: true, force: true });
+  fs.mkdirSync(path.join(LIFECYCLE_REPO, 'src'), { recursive: true });
+  const git = (...args) =>
+    execFileSync('git', ['-c', 'core.quotepath=false', ...args], {
+      cwd: LIFECYCLE_REPO,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    }).trim();
+  const write = (rel, content) => fs.writeFileSync(path.join(LIFECYCLE_REPO, rel), content, 'utf8');
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.name', 'Lifecycle Tester');
+  git('config', 'user.email', 'lifecycle@example.com');
+  git('config', 'core.autocrlf', 'false');
+  write('src/keep.ts', 'export function keep(value: number) {\n  return value + 1;\n}\n');
+  write('src/oldname.md', '# Old name\n\nMove me.\n');
+  write('src/remove.py', 'def old():\n    return 1\n');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'chore: prepare files');
+  write('src/added.ts', 'export const added = true;\n');
+  write('src/keep.ts', 'export function keep(value: number) {\n  return value + 2;\n}\n');
+  fs.renameSync(path.join(LIFECYCLE_REPO, 'src/oldname.md'), path.join(LIFECYCLE_REPO, 'src/renamed.md'));
+  fs.rmSync(path.join(LIFECYCLE_REPO, 'src/remove.py'));
+  git('add', '-A');
+  git('commit', '-q', '-m', 'feat: create, rename and remove files');
+}
+
+makeLifecycleRepo();
+
+function makeScrollRepo() {
+  fs.rmSync(SCROLL_REPO, { recursive: true, force: true });
+  fs.mkdirSync(path.join(SCROLL_REPO, 'src'), { recursive: true });
+  const git = (...args) =>
+    execFileSync('git', ['-c', 'core.quotepath=false', ...args], {
+      cwd: SCROLL_REPO,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    }).trim();
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.name', 'Scroll Tester');
+  git('config', 'user.email', 'scroll@example.com');
+  git('config', 'core.autocrlf', 'false');
+  const base = Array.from({ length: 96 }, (_, i) => `export const row${String(i + 1).padStart(3, '0')} = ${i + 1};`);
+  fs.writeFileSync(path.join(SCROLL_REPO, 'src', 'long.ts'), `${base.join('\n')}\n`, 'utf8');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'chore: seed a long file');
+  const next = base.slice();
+  next[7] = 'export const row008 = "first hunk changed";';
+  next[8] = 'export const row009 = "second line of first hunk";';
+  next[74] = 'export const row075 = "second hunk changed";';
+  next[75] = 'export const row076 = "second hunk extra line";';
+  fs.writeFileSync(path.join(SCROLL_REPO, 'src', 'long.ts'), `${next.join('\n')}\n`, 'utf8');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'feat: change two distant hunks in a long file');
+}
+
+makeScrollRepo();
+
+function startServer() {
+  const child = spawn(process.execPath, ['server/index.mjs'], {
+    cwd: ROOT,
+    env: { ...process.env, PORT: String(PORT), PROGSLIDE_DATA_DIR: DATA },
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
+  let log = '';
+  child.stdout.on('data', (d) => { log += String(d); });
+  child.stderr.on('data', (d) => { log += String(d); });
+  return { child, getLog: () => log };
+}
+
+async function waitForServer() {
+  for (let i = 0; i < 80; i++) {
+    try {
+      const res = await fetch(`${BASE}/api/health`);
+      if (res.ok) return;
+    } catch {
+      // not listening yet
+    }
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  }
+  throw new Error('E2E server did not start');
+}
+
+const server = startServer();
+let browser;
+let offlineContext;
+let page;
+const errors = [];
+const externalRequests = [];
+
+async function waitSaved(p) {
+  await p.waitForTimeout(160);
+  await p.waitForFunction(() => document.querySelector('.save-status')?.classList.contains('status-saved'), null, { timeout: 10000 });
+}
+
+async function setRangeInput(locator, value) {
+  await locator.evaluate((el, v) => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    setter.call(el, String(v));
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  }, value);
+}
+
+/** Press Space at every preview gate until the browser-side condition is true. */
+async function advancePreviewUntil(p, predicate, timeoutMs = 15000) {
+  const deadline = Date.now() + timeoutMs;
+  const gatesPressed = [];
+  while (Date.now() < deadline) {
+    if (await p.evaluate(predicate)) return gatesPressed;
+    if ((await p.locator('.preview-transport.is-waiting').count()) > 0) {
+      gatesPressed.push((await p.locator('.preview-step-label').innerText()).trim());
+      await p.keyboard.press('Space');
+      await p.waitForTimeout(90);
+    } else {
+      await p.waitForTimeout(45);
+    }
+  }
+  throw new Error('Timed out advancing preview gates');
+}
+
+async function slideCountText(p) {
+  const text = await p.locator('.deck-top-count').innerText();
+  return Number(text.trim().split(/\s+/)[0]);
+}
+
+async function goToDeckSlide(p, target) {
+  for (let i = 0; i < 30; i++) {
+    if ((await slideCountText(p)) === target) return;
+    await p.keyboard.press('ArrowRight');
+    await p.waitForTimeout(110);
+  }
+  throw new Error(`could not navigate deck to slide ${target}`);
+}
+
+try {
+  await waitForServer();
+  browser = await chromium.launch({
+    ...(SYSTEM_BROWSER ? { executablePath: SYSTEM_BROWSER } : {}),
+    headless: true,
+    args: ['--no-sandbox'],
+  });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+  page = await context.newPage();
+  page.on('console', (msg) => { if (msg.type() === 'error') errors.push(`console: ${msg.text()}`); });
+  page.on('pageerror', (err) => errors.push(`pageerror: ${err.message}`));
+
+  // -------------------------------------------------------------------------
+  // 1. Hub, first-run state, opening the built-in demo
+  // -------------------------------------------------------------------------
+  await page.goto(BASE + '/', { waitUntil: 'networkidle' });
+  assert.equal(await page.locator('.project-card').count(), 0);
+  assert.match(await page.locator('.hub-hero-copy h1').innerText(), /有迹可循/);
+  assert.equal(await page.getByRole('button', { name: /从一张空白幻灯片开始/ }).count(), 1);
+  await page.screenshot({ path: path.join(OUT, '01-hub.png'), fullPage: true });
+  await page.getByRole('button', { name: /打开内置示例/ }).click();
+  await page.waitForSelector('.editor-root', { timeout: 20000 });
+  await page.waitForFunction(() => document.querySelectorAll('.story-item').length === 7);
+  assert.match(await page.locator('.project-title-input').inputValue(), /Pulse/);
+  await page.waitForTimeout(350);
+  console.log('✓ hub + demo opened');
+
+  // -------------------------------------------------------------------------
+  // 1b. Project-wide animation settings: visible in the topbar and adjustable
+  //     from an always-reachable dialog. New projects default to 10 chars/sec.
+  // -------------------------------------------------------------------------
+  assert.match(await page.locator('.btn-animation-settings').innerText(), /动画设置[\s\S]*10 字\/秒[\s\S]*120%/);
+  assert.equal(await page.getByLabel('全局打字速度').inputValue(), '10');
+  assert.equal(await page.getByLabel('全局放大比例').inputValue(), '120');
+  await page.locator('.btn-animation-settings').click();
+  await page.waitForSelector('.animation-settings-dialog');
+  assert.equal(await page.getByLabel('设置弹窗的统一打字速度').inputValue(), '10');
+  assert.equal(await page.getByLabel('设置弹窗的统一放大比例').inputValue(), '120');
+  await page.waitForTimeout(320);
+  await page.screenshot({ path: path.join(OUT, '02-animation-settings.png') });
+  // Speed the E2E run up through the real unified control; default was verified above.
+  await setRangeInput(page.getByLabel('设置弹窗的统一打字速度'), 60);
+  await page.waitForTimeout(320);
+  assert.match(await page.locator('.btn-animation-settings').innerText(), /60 字\/秒[\s\S]*120%/);
+  assert.equal(await page.getByLabel('全局打字速度').inputValue(), '60');
+  await page.locator('.animation-settings-dialog .btn-primary').click();
+  await page.waitForSelector('.animation-settings-dialog', { state: 'detached' });
+  await page.waitForTimeout(200);
+  console.log('✓ animation settings dialog: visible topbar entry, default 10 chars/sec, unified speed changed to 60');
+
+  // -------------------------------------------------------------------------
+  // 2. Commit slide: file tree, tabs, static diff, typewriter preview
+  // -------------------------------------------------------------------------
+  const items = page.locator('.story-item');
+  await items.nth(3).click();
+  await page.waitForSelector('.editor-stage-frame .code-line');
+  assert.equal(await page.locator('.editor-stage-frame .code-line').count(), 28);
+  assert.match(await page.locator('.file-tab.is-active').innerText(), /bucket\.rs/);
+  await page.screenshot({ path: path.join(OUT, '02-editor-commit.png') });
+
+  // Clicking a file in the tree selects it and resets the code view to that file.
+  await page.locator('.explorer .file-leaf').filter({ hasText: 'main.rs' }).click();
+  await page.waitForFunction(() => document.querySelectorAll('.editor-stage-frame .code-line').length === 6);
+  assert.match(await page.locator('.file-tab.is-active').innerText(), /main\.rs/);
+  assert.match(await page.locator('.editor-stage-frame .code-line').first().innerText(), /use pulse::bucket::Bucket;/);
+  await page.locator('.file-tab').filter({ hasText: 'bucket.rs' }).click();
+  await page.waitForFunction(() => document.querySelectorAll('.editor-stage-frame .code-line').length === 28);
+
+  const oldTotalText = await page.locator('.preview-time').innerText();
+  assert.match(oldTotalText, /0:0\d/);
+  await page.locator('.preview-main-btn').click();
+  await page.waitForSelector('.preview-transport.is-active');
+
+  // A new file gets an animated creation card, a tree-row pop, and a new tab.
+  await page.waitForSelector('.file-event-card', { timeout: 5000 });
+  assert.match(await page.locator('.file-event-card').innerText(), /新建文件[\s\S]*bucket\.rs/);
+  assert.equal(await page.locator('.file-leaf.is-created').count(), 1);
+  assert.notEqual(
+    await page.locator('.file-leaf.is-created').first().evaluate((el) => getComputedStyle(el).animationName),
+    'none',
+  );
+  await page.waitForTimeout(180);
+  await page.screenshot({ path: path.join(OUT, '03-file-created.png') });
+
+  // "file" breakpoint: the animation stops and only Space resumes it.
+  await page.waitForFunction(
+    () => document.querySelector('.preview-step-label')?.textContent?.includes('等待按空格继续 · 按文件'),
+    null,
+    { timeout: 6000 },
+  );
+  assert.equal(await page.locator('.preview-transport.is-waiting').count(), 1);
+  const gateTime = await page.locator('.preview-time').innerText();
+  await page.waitForTimeout(320);
+  assert.equal(await page.locator('.preview-time').innerText(), gateTime, 'waiting gate must freeze the timeline');
+  await page.screenshot({ path: path.join(OUT, '04-waiting-for-space.png') });
+  // Record the short-lived switch animation so slower CI timing cannot miss it.
+  await page.evaluate(() => {
+    const seen = { card: false, cardText: '', enter: false, event: false, activeTab: '' };
+    window.__seenSwitch = seen;
+    const tick = () => {
+      const card = document.querySelector('.file-switch-card');
+      const incoming = document.querySelector('.editor-stage-frame .code-file-enter');
+      if (card && card.textContent.includes('lib.rs') && incoming) {
+        seen.card = true;
+        seen.cardText = card.textContent.replace(/\s+/g, ' ').trim();
+        seen.enter = getComputedStyle(incoming).animationName === 'ps-file-enter';
+        seen.activeTab = document.querySelector('.file-tab.is-active')?.textContent ?? '';
+      }
+      const eventCard = document.querySelector('.file-event-card');
+      if (eventCard?.textContent?.includes('lib.rs')) seen.event = true;
+      if (!seen.event) requestAnimationFrame(tick);
+    };
+    tick();
+  });
+  await page.keyboard.press('Space');
+  await page.waitForFunction(() => !document.querySelector('.preview-step-label')?.textContent?.includes('等待按空格继续'));
+  // Moving to lib.rs: an explicit switch card, incoming-code slide-in and tab underline.
+  // The creation card now has its own built-in Space gate after the switch.
+  await page.waitForFunction(
+    () => window.__seenSwitch?.card && window.__seenSwitch.enter,
+    null,
+    { timeout: 4000 },
+  );
+  const switchSeen = await page.evaluate(() => window.__seenSwitch);
+  assert.match(switchSeen.cardText, /切换文件[\s\S]*bucket\.rs[\s\S]*lib\.rs/);
+  assert.match(switchSeen.activeTab, /lib\.rs/);
+  assert.equal(switchSeen.enter, true);
+  await page.waitForFunction(
+    () => document.querySelector('.preview-step-label')?.textContent?.includes('等待按空格继续 · 新建文件'),
+    null,
+    { timeout: 4000 },
+  );
+  assert.equal(await page.locator('.preview-transport.is-waiting').count(), 1);
+  assert.equal(await page.evaluate(() => window.__seenSwitch.event), false, 'creation must wait for Space');
+  await page.screenshot({ path: path.join(OUT, '05-creation-gate.png') });
+  await page.keyboard.press('Space');
+  await page.waitForFunction(
+    () => window.__seenSwitch?.card && window.__seenSwitch.enter && window.__seenSwitch.event,
+    null,
+    { timeout: 3000 },
+  );
+  console.log('✓ file-switch transition: card, incoming code animation');
+  console.log('✓ built-in Space gate before the new-file creation card');
+
+  // The next new file: lib.rs finishes, then the file boundary waits for Space.
+  await page.waitForFunction(
+    () => document.querySelector('.preview-step-label')?.textContent?.includes('等待按空格继续 · 按文件'),
+    null,
+    { timeout: 6000 },
+  );
+  await page.keyboard.press('Space');
+
+  // Modified file main.rs: focus lens = highlight + auto-scroll + larger type.
+  await page.waitForSelector('.editor-stage-frame .code-line.in-focus-hunk', { timeout: 7000 });
+  await page.waitForSelector('.editor-stage-frame .code-line.is-focus', { timeout: 7000 });
+  await page.waitForSelector('.editor-stage-frame .code-caret', { timeout: 7000 });
+  await page.waitForTimeout(220);
+  const focusMetrics = await page.evaluate(() => {
+    const row = document.querySelector('.editor-stage-frame .code-line.is-focus');
+    const viewport = document.querySelector('.editor-stage-frame .code-viewport');
+    const rr = row?.getBoundingClientRect();
+    const vr = viewport?.getBoundingClientRect();
+    const cs = row ? getComputedStyle(row) : null;
+    return {
+      text: row?.textContent ?? '',
+      fontSize: cs?.fontSize ?? '0px',
+      lineHeight: cs?.lineHeight ?? '0px',
+      visible: !!(rr && vr && rr.top >= vr.top && rr.bottom <= vr.bottom),
+      chip: document.querySelector('.editor-stage-frame .code-focus-chip')?.textContent ?? '',
+    };
+  });
+  assert.ok(parseFloat(focusMetrics.fontSize) >= 16, `current hunk code should be enlarged, got ${focusMetrics.fontSize}`);
+  assert.ok(focusMetrics.visible, 'focused line should be scrolled into view');
+  assert.match(focusMetrics.chip, /聚焦 Hunk 1\/1/);
+  assert.ok(focusMetrics.text.length > 0);
+  await page.locator('.preview-main-btn').click(); // manual pause
+  await page.waitForFunction(() => document.querySelector('.preview-step-label')?.textContent?.includes('已暂停'));
+  const midState = await page.evaluate(() => ({
+    text: document.querySelector('.editor-stage-frame .code-line.is-cursor .code-text')?.textContent ?? '',
+    lines: document.querySelectorAll('.editor-stage-frame .code-line').length,
+  }));
+  assert.ok(midState.text.length > 0, 'typewriter should have produced a partial line');
+  await page.screenshot({ path: path.join(OUT, '05-editor-focus-typing.png') });
+  const paused1 = await page.locator('.preview-time').innerText();
+  await page.waitForTimeout(320);
+  const paused2 = await page.locator('.preview-time').innerText();
+  assert.equal(paused1, paused2, 'time must stop while preview is paused');
+  await page.keyboard.press('Space'); // resume via Space
+  await page.waitForFunction(
+    () => document.querySelector('.preview-step-label')?.textContent?.includes('等待按空格继续 · 按文件'),
+    null,
+    { timeout: 12000 },
+  );
+  await page.keyboard.press('Space');
+  await page.waitForFunction(() => document.querySelector('.preview-step-label')?.textContent?.includes('本页动画已结束'), null, { timeout: 6000 });
+  assert.equal(await page.locator('.editor-stage-frame .code-line').count(), 6);
+  assert.match(await page.locator('.editor-stage-frame .code-text').nth(4).innerText(), /println!\("pulse ready: \{\} tokens available"/);
+  assert.equal(await page.locator('.editor-stage-frame .code-line.is-focus').count(), 0);
+  assert.equal(await page.locator('.editor-stage-frame .code-line.in-focus-hunk').count(), 0);
+  console.log('✓ creation event, file switch, Space-gated breakpoints, focused hunk, manual pause and final state');
+
+  // -------------------------------------------------------------------------
+  // 2b. Project theme: every family in both dark and light variants
+  // -------------------------------------------------------------------------
+  const themeIds = ['progslide', 'tokyo-night', 'catppuccin', 'solarized', 'github', 'one', 'dracula', 'nord', 'rose-pine', 'monokai'];
+  const themeSelect = page.getByLabel('项目配色主题');
+  for (const id of themeIds) {
+    await themeSelect.selectOption(id);
+    for (const look of ['dark', 'light']) {
+      await page
+        .locator('.inspector .segmented[aria-label="明暗外观"] button')
+        .filter({ hasText: look === 'dark' ? '深色' : '浅色' })
+        .click();
+      await page.waitForTimeout(45);
+      const applied = await page.evaluate(() => {
+        const el = document.querySelector('.ps-slide');
+        const cs = el ? getComputedStyle(el) : null;
+        return {
+          theme: el?.getAttribute('data-theme'),
+          appearance: el?.getAttribute('data-appearance'),
+          bg: cs?.backgroundColor ?? '',
+          color: cs?.color ?? '',
+        };
+      });
+      assert.equal(applied.theme, id);
+      assert.equal(applied.appearance, look);
+      assert.match(applied.bg, /^rgb/);
+      assert.notEqual(applied.bg, applied.color);
+    }
+  }
+  await themeSelect.selectOption('tokyo-night');
+  await page.locator('.inspector .segmented[aria-label="明暗外观"] button').filter({ hasText: '浅色' }).click();
+  await page.waitForTimeout(320);
+  assert.match(await page.locator('.theme-panel-current').innerText(), /Tokyo Night · Day/);
+  await page.screenshot({ path: path.join(OUT, '06-editor-tokyo-light.png') });
+  await waitSaved(page);
+  console.log('✓ 10 theme families × dark/light variants applied live; Tokyo Night Day saved');
+
+  // -------------------------------------------------------------------------
+  // 2c. Current-hunk zoom on a two-hunk file: hunk 1 zooms, shrinks, then hunk 2 zooms
+  // -------------------------------------------------------------------------
+  await items.nth(4).click();
+  await page.waitForSelector('.editor-stage-frame .code-line');
+  // The calm static view shows the final file (34 lines); preview restarts from the old 28-line version.
+  await page.waitForFunction(() => document.querySelectorAll('.editor-stage-frame .code-line').length === 34);
+  assert.equal(await page.getByLabel('录入速度跟随全局').isChecked(), true);
+  assert.equal(await page.getByLabel('Hunk 放大比例跟随全局').isChecked(), true);
+  assert.equal(await page.getByLabel('全局打字速度').inputValue(), '60');
+  assert.equal(await page.getByLabel('全局放大比例').inputValue(), '120');
+  assert.equal(await page.getByLabel('Hunk 放大比例（百分比）').inputValue(), '120');
+  const hunkMetrics = () =>
+    page.evaluate(() => {
+      const rows = [...document.querySelectorAll('.editor-stage-frame .code-line')];
+      const inHunk = rows.filter((row) => row.classList.contains('in-focus-hunk'));
+      const outside = rows.filter((row) => !row.classList.contains('in-focus-hunk'));
+      const font = (row) => parseFloat(getComputedStyle(row).fontSize);
+      return {
+        chip: document.querySelector('.editor-stage-frame .code-focus-chip')?.textContent ?? '',
+        ids: inHunk.map((row) => row.getAttribute('data-line-id')),
+        inCount: inHunk.length,
+        outsideCount: outside.length,
+        inFonts: [...new Set(inHunk.map(font))],
+        outFonts: [...new Set(outside.map(font))],
+      };
+    });
+  const approx = (actual, expected) => Math.abs(actual - expected) < 0.12;
+
+  await page.locator('.preview-main-btn').click();
+  await page.waitForSelector('.editor-stage-frame .code-line.in-focus-hunk', { timeout: 5000 });
+  await page.waitForTimeout(220);
+  const firstHunkOpen = await hunkMetrics();
+  assert.match(firstHunkOpen.chip, /聚焦 Hunk 1\/2/);
+  assert.ok(firstHunkOpen.inCount > 0 && firstHunkOpen.outsideCount > 0, 'a hunk must not be the whole 28-line file');
+  assert.ok(firstHunkOpen.inFonts.every((size) => approx(size, 16.2)), `hunk 1 fonts: ${firstHunkOpen.inFonts}`);
+  assert.ok(firstHunkOpen.outFonts.every((size) => approx(size, 13.5)), `outside fonts: ${firstHunkOpen.outFonts}`);
+  await page.waitForFunction(
+    () => document.querySelector('.preview-step-label')?.textContent?.includes('等待按空格继续 · 按函数'),
+    null,
+    { timeout: 8000 },
+  );
+  const firstHunkGate = await hunkMetrics();
+  assert.match(firstHunkGate.chip, /聚焦 Hunk 1\/2/);
+  assert.ok(firstHunkGate.inFonts.every((size) => approx(size, 16.2)));
+  assert.ok(firstHunkGate.outFonts.every((size) => approx(size, 13.5)));
+  const focusedLineVisible = await page.evaluate(() => {
+    const row = document.querySelector('.editor-stage-frame .code-line.is-focus');
+    const viewport = document.querySelector('.editor-stage-frame .code-viewport');
+    if (!row || !viewport) return false;
+    const rr = row.getBoundingClientRect();
+    const vr = viewport.getBoundingClientRect();
+    return rr.top >= vr.top && rr.bottom <= vr.bottom;
+  });
+  assert.equal(focusedLineVisible, true, 'the line being played must stay inside the viewport');
+  await page.screenshot({ path: path.join(OUT, '10-hunk-zoom.png') });
+
+  await page.keyboard.press('Space');
+  // The old hunk must first return to normal size, with no hunk enlarged...
+  await page.waitForFunction(
+    () => document.querySelectorAll('.editor-stage-frame .code-line.in-focus-hunk').length === 0,
+    null,
+    { timeout: 2000 },
+  );
+  // ...then hunk 2 is focused and enlarges, and only after that does typing continue.
+  await page.waitForFunction(
+    () => {
+      const chip = document.querySelector('.editor-stage-frame .code-focus-chip')?.textContent ?? '';
+      return chip.includes('Hunk 2/2') && document.querySelectorAll('.editor-stage-frame .code-line.in-focus-hunk').length > 0;
+    },
+    null,
+    { timeout: 3000 },
+  );
+  await page.waitForTimeout(230);
+  const secondHunk = await hunkMetrics();
+  assert.match(secondHunk.chip, /聚焦 Hunk 2\/2/);
+  assert.ok(secondHunk.inCount > 0 && secondHunk.outsideCount > 0);
+  assert.ok(secondHunk.inFonts.every((size) => approx(size, 16.2)), `hunk 2 fonts: ${secondHunk.inFonts}`);
+  assert.ok(secondHunk.outFonts.every((size) => approx(size, 13.5)), `outside 2 fonts: ${secondHunk.outFonts}`);
+  assert.ok(
+    firstHunkGate.ids.every((id) => !secondHunk.ids.includes(id)),
+    'hunk 1 must no longer be part of the enlarged block when hunk 2 is active',
+  );
+  await page.screenshot({ path: path.join(OUT, '11-hunk-2-zoom.png') });
+  await page.locator('.preview-stop-btn').click();
+  await page.waitForTimeout(200);
+  console.log('✓ only the active hunk is enlarged; shrink → focus/zoom → next hunk animation order verified');
+
+  // -------------------------------------------------------------------------
+  // 2d. Unified typing speed + zoom defaults, with a per-slide override
+  // -------------------------------------------------------------------------
+  const globalSpeed = page.getByLabel('全局打字速度');
+  const globalZoom = page.getByLabel('全局放大比例');
+  const totalBeforeSpeed = await page.locator('.preview-time').innerText();
+  await setRangeInput(globalSpeed, 10);
+  await page.waitForTimeout(360);
+  assert.equal(await globalSpeed.inputValue(), '10');
+  assert.equal(await page.getByLabel('录入速度（字符每秒）').inputValue(), '10');
+  assert.notEqual(await page.locator('.preview-time').innerText(), totalBeforeSpeed, 'a following slide should use the new global speed');
+
+  await setRangeInput(globalZoom, 130);
+  await page.waitForTimeout(360);
+  assert.equal(await globalZoom.inputValue(), '130');
+  assert.equal(await page.getByLabel('Hunk 放大比例（百分比）').inputValue(), '130');
+  await page.locator('.preview-main-btn').click();
+  await page.waitForSelector('.editor-stage-frame .code-line.in-focus-hunk', { timeout: 5000 });
+  await page.waitForTimeout(240);
+  const globalFont = await page.locator('.editor-stage-frame .code-line.in-focus-hunk').first().evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+  assert.ok(approx(globalFont, 13.5 * 1.3), `global zoom 130% should produce ~17.55px, got ${globalFont}`);
+  await page.locator('.preview-stop-btn').click();
+  await page.waitForTimeout(160);
+
+  await page.getByLabel('Hunk 放大比例跟随全局').uncheck();
+  await page.waitForTimeout(160);
+  const zoomOverride = page.getByLabel('Hunk 放大比例（百分比）');
+  assert.equal(await zoomOverride.isEnabled(), true);
+  await setRangeInput(zoomOverride, 115);
+  await page.waitForTimeout(360);
+  assert.equal(await zoomOverride.inputValue(), '115');
+  assert.equal(await globalZoom.inputValue(), '130', 'a per-slide override must not change the global default');
+  await page.locator('.preview-main-btn').click();
+  await page.waitForSelector('.editor-stage-frame .code-line.in-focus-hunk', { timeout: 5000 });
+  await page.waitForTimeout(240);
+  const overrideFont = await page.locator('.editor-stage-frame .code-line.in-focus-hunk').first().evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+  assert.ok(approx(overrideFont, 13.5 * 1.15), `override zoom 115% should produce ~15.525px, got ${overrideFont}`);
+  await page.locator('.preview-stop-btn').click();
+  await page.waitForTimeout(160);
+
+  await items.nth(3).click();
+  await page.waitForSelector('.editor-stage-frame .code-line');
+  assert.equal(await page.getByLabel('Hunk 放大比例跟随全局').isChecked(), true);
+  assert.equal(await page.getByLabel('Hunk 放大比例（百分比）').inputValue(), '130', 'a following slide picks up the global zoom');
+  // Return the shared defaults to their original values for the remaining flows.
+  await setRangeInput(globalZoom, 120);
+  await setRangeInput(globalSpeed, 60);
+  await page.waitForTimeout(360);
+  assert.equal(await page.getByLabel('Hunk 放大比例（百分比）').inputValue(), '120');
+  await waitSaved(page);
+  console.log('✓ unified speed/zoom defaults drive following slides; per-slide override stays independent');
+
+  // -------------------------------------------------------------------------
+  // 3. Inspector: typing mode, breakpoint units, file include / ordering / splitting
+  // -------------------------------------------------------------------------
+  await page.locator('.inspector .segmented[aria-label="录入方式"] button').filter({ hasText: '整块显示' }).click();
+  await page.waitForTimeout(280);
+  assert.equal(await page.locator('.preview-transport.is-active').count(), 0);
+  const instantTotal = await page.locator('.preview-time').innerText();
+  assert.notEqual(instantTotal, oldTotalText, 'instant mode should shorten the animation');
+  await page.locator('.preview-main-btn').click();
+  await page.waitForSelector('.preview-transport.is-active');
+  await page.waitForFunction(
+    () => document.querySelector('.preview-step-label')?.textContent?.includes('等待按空格继续 · 按文件'),
+    null,
+    { timeout: 6000 },
+  );
+  assert.equal(await page.locator('.editor-stage-frame .code-caret').count(), 0);
+  assert.equal(await page.locator('.editor-stage-frame .code-line').count(), 28);
+  await page.locator('.preview-stop-btn').click();
+
+  await page.locator('.inspector .segmented[aria-label="录入方式"] button').filter({ hasText: '自动' }).click();
+  while (!(await page.locator('.preview-speed-btn').innerText()).includes('2×')) {
+    await page.locator('.preview-speed-btn').click();
+  }
+  await page.locator('.inspector .segmented[aria-label="交互断点单位"] button').filter({ hasText: /^行$/ }).click();
+  await page.locator('.preview-main-btn').click();
+  const gatesBeforeLine = await advancePreviewUntil(
+    page,
+    () => document.querySelector('.preview-step-label')?.textContent?.includes('等待按空格继续 · 按行'),
+    15000,
+  );
+  assert.ok(gatesBeforeLine.some((label) => label.includes('切换文件')), 'switch animation must be preceded by Space');
+  assert.ok(gatesBeforeLine.some((label) => label.includes('新建文件')), 'creation animation must be preceded by Space');
+  assert.equal(await page.locator('.preview-transport.is-waiting').count(), 1);
+  const lineGateTime = await page.locator('.preview-time').innerText();
+  await page.waitForTimeout(260);
+  assert.equal(await page.locator('.preview-time').innerText(), lineGateTime, 'line gate must wait for Space');
+  await page.keyboard.press('Space');
+  await page.waitForFunction(() => !document.querySelector('.preview-step-label')?.textContent?.includes('等待按空格继续'));
+  await page.locator('.preview-stop-btn').click();
+  await page.waitForTimeout(150);
+  await page.locator('.inspector .segmented[aria-label="交互断点单位"] button').filter({ hasText: /^文件$/ }).click();
+
+  // Included files: toggle off and back on.
+  await page.getByLabel('在演示中包含 src/lib.rs').uncheck();
+  await page.waitForFunction(() => document.querySelectorAll('.editor-stage-frame .file-tab').length === 2);
+  await page.getByLabel('在演示中包含 src/lib.rs').check();
+  await page.waitForFunction(() => document.querySelectorAll('.editor-stage-frame .file-tab').length === 3);
+
+  // Reorder files: lib.rs upward, then back down.
+  let libRow = page.locator('.file-edit-row').filter({ hasText: 'lib.rs' });
+  await libRow.locator('button[aria-label^="上移文件"]').click();
+  await page.waitForFunction(() => document.querySelector('.editor-stage-frame .file-tab .tab-name')?.textContent === 'lib.rs');
+  assert.deepEqual(await page.locator('.editor-stage-frame .file-tab .tab-name').allInnerTexts(), ['lib.rs', 'bucket.rs', 'main.rs']);
+  libRow = page.locator('.file-edit-row').filter({ hasText: 'lib.rs' });
+  await libRow.locator('button[aria-label^="下移文件"]').click();
+  await page.waitForFunction(() => document.querySelector('.editor-stage-frame .file-tab .tab-name')?.textContent === 'bucket.rs');
+
+  // Split by file, then merge the same-commit slides back together.
+  await page.getByRole('button', { name: /按文件拆成多页/ }).click();
+  await page.waitForFunction(() => document.querySelectorAll('.story-item').length === 9);
+  assert.equal(await page.getByRole('button', { name: /与下一页合并/ }).count(), 1);
+  await page.getByRole('button', { name: /与下一页合并/ }).click();
+  await page.waitForFunction(() => document.querySelectorAll('.story-item').length === 8);
+  await page.getByRole('button', { name: /与下一页合并/ }).click();
+  await page.waitForFunction(() => document.querySelectorAll('.story-item').length === 7);
+  assert.equal(await page.locator('.editor-stage-frame .file-tab').count(), 3);
+  await waitSaved(page);
+  console.log('✓ inspector modes, pauses, include, reorder, split and merge; autosave');
+
+  // -------------------------------------------------------------------------
+  // 4. Presentation mode + keyboard controls + overview grid
+  // -------------------------------------------------------------------------
+  await page.locator('.mode-switch button').filter({ hasText: '放映' }).click();
+  await page.waitForSelector('.deck-root');
+  assert.match(await page.locator('.deck-top-count').innerText(), /04\s*\/\s*07/);
+  assert.equal(await page.locator('.deck-root').getAttribute('data-theme'), 'tokyo-night');
+  assert.equal(await page.locator('.deck-root').getAttribute('data-appearance'), 'light');
+  // v2 default: every page enters on its first-animation gate.
+  await page.waitForSelector('.deck-phase-dot[data-phase="waiting"]', { timeout: 3000 });
+  assert.match(await page.locator('.deck-waiting').innerText(), /按空格开始播放[\s\S]*首段动画[\s\S]*等待开始/);
+  await page.waitForTimeout(300);
+  const deckStartTime = await page.locator('.deck-time').innerText();
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('.deck-time').innerText(), deckStartTime, 'the first-animation gate must freeze time');
+  await page.screenshot({ path: path.join(OUT, '07-deck-start-gate.png') });
+  await page.keyboard.press('Space');
+  await page.waitForSelector('.deck-phase-dot[data-phase="playing"]', { timeout: 3000 });
+  // Next stop: after the first file, before switching to the next.
+  await page.waitForSelector('.deck-phase-dot[data-phase="waiting"]', { timeout: 7000 });
+  assert.match(await page.locator('.deck-waiting').innerText(), /按空格继续下一段[\s\S]*按文件/);
+  const deckGate1 = await page.locator('.deck-time').innerText();
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('.deck-time').innerText(), deckGate1, 'presentation gate must freeze the timeline');
+  await page.screenshot({ path: path.join(OUT, '08-deck-waiting.png') });
+  await page.keyboard.press('Space');
+  await page.waitForSelector('.deck-phase-dot[data-phase="playing"]', { timeout: 3000 });
+  // The switch animation plays; the creation card then waits for another Space.
+  await page.waitForSelector('.deck-phase-dot[data-phase="waiting"]', { timeout: 4000 });
+  assert.match(await page.locator('.deck-waiting').innerText(), /按空格继续下一段[\s\S]*新建文件/);
+  await page.screenshot({ path: path.join(OUT, '09-deck-creation-gate.png') });
+  await page.keyboard.press('Space');
+  await page.waitForSelector('.deck-phase-dot[data-phase="playing"]', { timeout: 3000 });
+  await page.waitForTimeout(520);
+  await page.screenshot({ path: path.join(OUT, '10-deck-playing-light.png') });
+  await page.keyboard.press('ArrowRight'); // finish current animation
+  await page.waitForSelector('.deck-phase-dot[data-phase="done"]');
+  await page.waitForFunction(() => document.querySelectorAll('.ps-slide .code-line').length === 6);
+  await page.keyboard.press('ArrowRight'); // next slide
+  await page.waitForFunction(() => /05\s*\/\s*07/.test(document.querySelector('.deck-top-count')?.textContent ?? ''));
+  await page.waitForTimeout(350);
+  await page.keyboard.press('g');
+  await page.waitForSelector('.deck-overview');
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: path.join(OUT, '11-deck-overview-light.png') });
+  await page.locator('.overview-card').nth(1).click();
+  await page.waitForFunction(() => /02\s*\/\s*07/.test(document.querySelector('.deck-top-count')?.textContent ?? '') && !document.querySelector('.deck-overview'));
+  await page.waitForTimeout(350);
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.editor-root');
+  console.log('✓ present mode: default first-animation gate, lifecycle gate, file gate, arrow skip/next, overview, escape');
+
+  // -------------------------------------------------------------------------
+  // 4b. The per-slide toggle remains available: explicit opt-out auto-plays again
+  // -------------------------------------------------------------------------
+  await items.nth(4).click();
+  await page.waitForSelector('.editor-stage-frame .code-line');
+  assert.equal(await page.getByLabel('首段动画前等待空格').isChecked(), true, 'v2 default should be checked on every slide');
+  await page.getByLabel('首段动画前等待空格').uncheck();
+  await page.waitForTimeout(200);
+  await page.locator('.mode-switch button').filter({ hasText: '放映' }).click();
+  await page.waitForSelector('.deck-root');
+  await page.waitForSelector('.deck-phase-dot[data-phase="playing"]', { timeout: 3000 });
+  await page.waitForSelector('.ps-slide .code-line.in-focus-hunk', { timeout: 3000 });
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.editor-root');
+  await page.waitForTimeout(200);
+  await page.getByLabel('首段动画前等待空格').check();
+  await page.waitForTimeout(200);
+  console.log('✓ per-slide opt-out persists: unchecked first-animation gate auto-plays; restored for later flows');
+
+  // -------------------------------------------------------------------------
+  // 5. Offline single-file HTML export
+  // -------------------------------------------------------------------------
+  const downloadPromise = page.waitForEvent('download');
+  await page.getByRole('button', { name: /导出 HTML/ }).click();
+  const download = await downloadPromise;
+  const exportPath = path.join(OUT, 'pulse-export.html');
+  await download.saveAs(exportPath);
+  assert.match(download.suggestedFilename(), /\.html$/);
+  const exportedHtml = fs.readFileSync(exportPath, 'utf8');
+  assert.ok(exportedHtml.includes('__PROGSLIDE_PROJECT__'));
+  assert.ok(!exportedHtml.includes(ROOT), 'export should not contain the local workspace path');
+  assert.ok(fs.statSync(exportPath).size > 250_000);
+  assert.ok(fs.statSync(exportPath).size < 2_000_000);
+
+  offlineContext = await browser.newContext({ viewport: { width: 1440, height: 900 }, offline: true });
+  const offline = await offlineContext.newPage();
+  offline.on('console', (msg) => { if (msg.type() === 'error') errors.push(`offline console: ${msg.text()}`); });
+  offline.on('pageerror', (err) => errors.push(`offline pageerror: ${err.message}`));
+  offline.on('request', (req) => { if (!req.url().startsWith('file:')) externalRequests.push(req.url()); });
+  await offline.goto('file:///' + exportPath.replaceAll('\\', '/'), { waitUntil: 'load' });
+  await offline.waitForSelector('.deck-root');
+  assert.match(await offline.title(), /Pulse/);
+  assert.equal(await offline.locator('.deck-top-count').innerText().then((t) => /01\s*\/\s*07/.test(t)), true);
+  await offline.waitForSelector('.deck-phase-dot[data-phase="waiting"]', { timeout: 3000 });
+  assert.match(await offline.locator('.deck-waiting').innerText(), /按空格开始播放[\s\S]*首段动画/);
+  await offline.keyboard.press('Space');
+  await offline.waitForSelector('.deck-phase-dot[data-phase="done"]', { timeout: 3000 });
+  await offline.keyboard.press('ArrowRight');
+  await offline.waitForFunction(() => /02\s*\/\s*07/.test(document.querySelector('.deck-top-count')?.textContent ?? ''));
+  await offline.waitForSelector('.deck-phase-dot[data-phase="waiting"]', { timeout: 3000 });
+  assert.match(await offline.locator('.deck-waiting').innerText(), /按空格开始播放/);
+  await offline.keyboard.press('Space');
+  await offline.waitForSelector('.deck-phase-dot[data-phase="playing"]');
+  await offline.waitForFunction(() => (document.querySelector('.terminal-typed')?.textContent ?? '').includes('cargo'), null, { timeout: 6000 });
+  assert.match(await offline.locator('.terminal-typed').innerText(), /cargo/);
+  await offline.keyboard.press('Space'); // pause
+  await offline.waitForSelector('.deck-phase-dot[data-phase="paused"]');
+  const typed1 = await offline.locator('.terminal-typed').innerText();
+  await offline.waitForTimeout(320);
+  const typed2 = await offline.locator('.terminal-typed').innerText();
+  assert.equal(typed1, typed2, 'exported player must pause with Space');
+  await offline.keyboard.press('Space'); // resume
+  await offline.waitForSelector('.deck-phase-dot[data-phase="playing"]');
+  await goToDeckSlide(offline, 6);
+  await offline.waitForTimeout(1200);
+  const canvasFrame = offline.frameLocator('.canvas-embed iframe');
+  assert.equal(await canvasFrame.locator('canvas#graph').count(), 1);
+  assert.equal(await offline.locator('.canvas-embed iframe').getAttribute('sandbox'), 'allow-scripts');
+  await offline.screenshot({ path: path.join(OUT, '06-export-offline-canvas.png') });
+  assert.equal(externalRequests.length, 0, 'export must make no external requests');
+  await offlineContext.close();
+  offlineContext = null;
+  console.log('✓ standalone export runs offline with first-animation gates, fonts, controls and Canvas sandbox');
+
+  // -------------------------------------------------------------------------
+  // 6. Import a real repository through the UI, append commits, custom slides,
+  //    undo, persistence across refresh, and project deletion
+  // -------------------------------------------------------------------------
+  await page.locator('.topbar-brand').click();
+  await page.waitForSelector('.hub-root');
+  await page.waitForFunction(() => document.querySelectorAll('.project-card').length === 1);
+  await page.locator('.hub-nav-import').click();
+  await page.waitForSelector('.import-dialog');
+  const repoPath = path.join(ROOT, 'demo', 'pulse-source');
+  await page.getByLabel('本地仓库路径').fill(repoPath);
+  await page.getByRole('button', { name: /读取提交/ }).click();
+  await page.waitForSelector('.commit-picker', { timeout: 15000 });
+  assert.equal(await page.locator('.commit-option').count(), 3);
+  assert.equal(await page.locator('.commit-option.is-checked').count(), 3);
+  await page.screenshot({ path: path.join(OUT, '07-import-dialog.png') });
+  await page.getByRole('button', { name: /导入所选 3 个提交/ }).click();
+  await page.waitForSelector('.editor-root', { timeout: 30000 });
+  await page.waitForFunction(() => document.querySelectorAll('.story-item').length === 3);
+  const importedId = decodeURIComponent(new URL(page.url()).hash.split('/').pop());
+  assert.match(importedId, /^deck_/);
+  await page.locator('.project-title-input').fill('E2E 导入项目');
+
+  // Append a single newest commit via the add menu -> Git import dialog.
+  await page.locator('.add-slide-btn').click();
+  await page.getByRole('menuitem', { name: /Git 提交/ }).click();
+  await page.waitForSelector('.import-dialog');
+  await page.getByLabel('本地仓库路径').fill(repoPath);
+  await page.getByRole('button', { name: /读取提交/ }).click();
+  await page.waitForSelector('.commit-picker', { timeout: 15000 });
+  await page.locator('.commit-picker-tools button').filter({ hasText: /^清空$/ }).click();
+  await page.locator('.commit-option').first().click();
+  assert.equal(await page.locator('.commit-option.is-checked').count(), 1);
+  await page.getByRole('button', { name: /导入所选 1 个提交/ }).click();
+  await page.waitForFunction(() => !document.querySelector('.import-dialog'));
+  await page.waitForFunction(() => document.querySelectorAll('.story-item').length === 4);
+  assert.match(await page.locator('.story-item.is-selected').innerText(), /fix: refill tokens before rejecting a request/);
+
+  // "Skip this commit" removes the slide from the timeline for good (not just hidden).
+  const skippedTitle = 'feat: add the token bucket core';
+  await page.locator('.story-item').filter({ hasText: skippedTitle }).click();
+  await page.waitForTimeout(160);
+  await page.locator('.inspector-foot .btn-danger-ghost').click();
+  await page.waitForSelector('.app-toast');
+  assert.match(await page.locator('.app-toast').innerText(), /已跳过提交[\s\S]*撤销/);
+  await page.waitForFunction(() => document.querySelectorAll('.story-item').length === 3);
+  assert.equal(await page.locator('.story-item').filter({ hasText: skippedTitle }).count(), 0);
+  await page.getByLabel('项目配色主题').selectOption('solarized');
+  await page.locator('.inspector .segmented[aria-label="明暗外观"] button').filter({ hasText: '浅色' }).click();
+  await waitSaved(page);
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForSelector('.editor-root');
+  await page.waitForFunction(() => document.querySelectorAll('.story-item').length === 3);
+  assert.equal(await page.locator('.story-item').filter({ hasText: skippedTitle }).count(), 0);
+  assert.equal(await page.locator('.project-title-input').inputValue(), 'E2E 导入项目');
+  assert.equal(await page.getByLabel('项目配色主题').inputValue(), 'solarized');
+  assert.equal(await page.locator('.ps-slide').getAttribute('data-appearance'), 'light');
+  console.log('✓ skipped commit stays removed after reload; chosen theme persists');
+
+  // Custom text slide with Markdown.
+  await page.locator('.add-slide-btn').click();
+  await page.getByRole('menuitem', { name: /文本卡片/ }).click();
+  await page.waitForSelector('.inspector .text-markdown-input');
+  await page.getByLabel('文本标题').fill('E2E 自定义卡片');
+  await page.getByLabel('Markdown 正文').fill('## 你好，世界\n\n- **加粗**的文字\n- 以及 `行内代码`\n\n> 一条引用');
+  await page.waitForTimeout(250);
+  assert.equal(await page.locator('.editor-stage-frame .content-title').innerText(), 'E2E 自定义卡片');
+  assert.equal(await page.locator('.editor-stage-frame .md-body strong').innerText(), '加粗');
+  assert.equal(await page.locator('.editor-stage-frame .md-inline-code').innerText(), '行内代码');
+  assert.equal(await page.locator('.editor-stage-frame .md-quote').count(), 1);
+  assert.equal(await page.locator('.editor-stage-frame .ps-enter-slide-up').count(), 0);
+  await page.locator('.preview-main-btn').click();
+  await page.waitForSelector('.editor-stage-frame .ps-enter-slide-up');
+  await page.waitForTimeout(850);
+  await page.screenshot({ path: path.join(OUT, '08-editor-custom-text.png') });
+
+  // Custom Canvas slide with the default animated-canvas template.
+  await page.locator('.add-slide-btn').click();
+  await page.getByRole('menuitem', { name: /Canvas 组件/ }).click();
+  await page.waitForSelector('.editor-stage-frame .canvas-embed iframe');
+  const customFrame = page.frameLocator('.editor-stage-frame .canvas-embed iframe');
+  await customFrame.locator('canvas#graph').waitFor({ timeout: 8000 });
+  assert.equal(await customFrame.locator('canvas#graph').count(), 1);
+  assert.equal(await page.locator('.editor-stage-frame .canvas-embed iframe').getAttribute('sandbox'), 'allow-scripts');
+  await page.waitForTimeout(650);
+  await page.screenshot({ path: path.join(OUT, '09-editor-custom-canvas.png') });
+  assert.equal(await page.locator('.story-item').count(), 5);
+
+  // Delete + undo restores both the slide and the selection.
+  await page.locator('.inspector-foot .btn-danger-ghost').click();
+  await page.waitForSelector('.app-toast');
+  await page.waitForFunction(() => document.querySelectorAll('.story-item').length === 4);
+  await page.locator('.app-toast button').click();
+  await page.waitForFunction(() => document.querySelectorAll('.story-item').length === 5);
+  assert.match(await page.locator('.story-item.is-selected').innerText(), /Canvas 组件/);
+
+  await waitSaved(page);
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForSelector('.editor-root');
+  await page.waitForFunction(() => document.querySelectorAll('.story-item').length === 5);
+  assert.equal(await page.locator('.project-title-input').inputValue(), 'E2E 导入项目');
+  const solarized = await page.getByLabel('项目配色主题').inputValue();
+  assert.equal(solarized, 'solarized');
+  console.log('✓ Git import, append commits, custom text/canvas, undo, persistence');
+
+  // Back to hub; delete the imported test project with the two-click guard.
+  await page.locator('.topbar-brand').click();
+  await page.waitForSelector('.hub-root');
+  await page.waitForFunction(() => document.querySelectorAll('.project-card').length === 2);
+  const testCard = page.locator('.project-card').filter({ hasText: 'E2E 导入项目' });
+  await testCard.hover();
+  await testCard.locator('.project-delete').click();
+  await testCard.locator('.project-delete.is-confirming').click();
+  await page.waitForFunction(() => document.querySelectorAll('.project-card').length === 1);
+  assert.equal(await page.locator('.project-card').filter({ hasText: 'E2E 导入项目' }).count(), 0);
+  console.log('✓ two-click project deletion');
+
+  // -------------------------------------------------------------------------
+  // 7. File lifecycle animations from a real Git commit: create / rename / delete
+  // -------------------------------------------------------------------------
+  await page.locator('.hub-nav-import').click();
+  await page.waitForSelector('.import-dialog');
+  await page.getByLabel('本地仓库路径').fill(LIFECYCLE_REPO);
+  await page.getByRole('button', { name: /读取提交/ }).click();
+  await page.waitForSelector('.commit-picker', { timeout: 15000 });
+  await page.locator('.commit-picker-tools button').filter({ hasText: /^清空$/ }).click();
+  await page.locator('.commit-option').first().click();
+  await page.getByRole('button', { name: /导入所选 1 个提交/ }).click();
+  await page.waitForSelector('.editor-root', { timeout: 30000 });
+  await page.waitForFunction(() => document.querySelectorAll('.story-item').length === 1);
+  assert.match(await page.locator('.story-item').innerText(), /feat: create, rename and remove files/);
+  await page.locator('.inspector .segmented[aria-label="录入方式"] button').filter({ hasText: '整块显示' }).click();
+  await page.waitForTimeout(250);
+  await page.locator('.preview-main-btn').click();
+  await page.waitForSelector('.preview-transport.is-active');
+
+  await page.waitForFunction(
+    () => (document.querySelector('.file-event-card')?.textContent ?? '').includes('added.ts'),
+    null,
+    { timeout: 6000 },
+  );
+  assert.match(await page.locator('.file-event-card').innerText(), /新建文件/);
+  const createdRow = page.locator('.file-leaf.is-created');
+  assert.equal(await createdRow.count(), 1);
+  assert.notEqual(await createdRow.first().evaluate((el) => getComputedStyle(el).animationName), 'none');
+  await page.waitForTimeout(160);
+  await page.screenshot({ path: path.join(OUT, '10-lifecycle-created.png') });
+
+  // Git orders this change by its new path: remove.py is processed before renamed.md.
+  // Advancing to it must go through the switch gate and the deletion gate.
+  const gatesBeforeDelete = await advancePreviewUntil(
+    page,
+    () => {
+      const card = document.querySelector('.file-event-card')?.textContent ?? '';
+      return card.includes('删除文件') && card.includes('remove.py');
+    },
+    12000,
+  );
+  assert.ok(gatesBeforeDelete.some((label) => label.includes('切换文件')));
+  assert.ok(gatesBeforeDelete.some((label) => label.includes('删除文件')), 'deletion card must wait for Space first');
+  const deletingRow = page.locator('.file-leaf.is-deleting');
+  assert.equal(await deletingRow.count(), 1);
+  assert.notEqual(await deletingRow.first().evaluate((el) => getComputedStyle(el).animationName), 'none');
+  await page.waitForTimeout(160);
+  await page.screenshot({ path: path.join(OUT, '11-lifecycle-deleted.png') });
+
+  const gatesBeforeRename = await advancePreviewUntil(
+    page,
+    () => {
+      const card = document.querySelector('.file-event-card')?.textContent ?? '';
+      return card.includes('重命名文件') && card.includes('oldname.md') && card.includes('renamed.md');
+    },
+    12000,
+  );
+  assert.ok(gatesBeforeRename.some((label) => label.includes('切换文件')));
+  assert.ok(gatesBeforeRename.some((label) => label.includes('重命名文件')), 'rename card must wait for Space first');
+  const renamedRow = page.locator('.file-leaf.is-renaming');
+  assert.equal(await renamedRow.count(), 1);
+  assert.notEqual(await renamedRow.first().evaluate((el) => getComputedStyle(el).animationName), 'none');
+  await page.waitForTimeout(160);
+  await page.screenshot({ path: path.join(OUT, '12-lifecycle-renamed.png') });
+
+  const gatesToEnd = await advancePreviewUntil(
+    page,
+    () => document.querySelector('.preview-step-label')?.textContent?.includes('本页动画已结束'),
+    12000,
+  );
+  const finalTree = await page.locator('.explorer .file-tree').innerText();
+  assert.ok(finalTree.includes('added.ts'));
+  assert.ok(finalTree.includes('renamed.md'));
+  assert.ok(!finalTree.includes('remove.py'));
+  assert.ok(!finalTree.includes('oldname.md'));
+  assert.equal(gatesToEnd.length, 0, 'the last rename card is followed directly by the end of the slide');
+  console.log('✓ creation/switch/rename/delete gates + lifecycle cards + tree animations; final tree state');
+
+  await page.locator('.topbar-brand').click();
+  await page.waitForSelector('.hub-root');
+  await page.waitForFunction(() => document.querySelectorAll('.project-card').length === 2);
+  const lifecycleCard = page.locator('.project-card').filter({ hasText: 'e2e-lifecycle-source' });
+  await lifecycleCard.hover();
+  await lifecycleCard.locator('.project-delete').click();
+  await lifecycleCard.locator('.project-delete.is-confirming').click();
+  await page.waitForFunction(() => document.querySelectorAll('.project-card').length === 1);
+
+  // -------------------------------------------------------------------------
+  // 8. A 96-line, two-hunk file: while every line types, the focused line must
+  //    remain inside the code viewport; the viewport must actually scroll.
+  // -------------------------------------------------------------------------
+  await page.locator('.hub-nav-import').click();
+  await page.waitForSelector('.import-dialog');
+  await page.getByLabel('本地仓库路径').fill(SCROLL_REPO);
+  await page.getByRole('button', { name: /读取提交/ }).click();
+  await page.waitForSelector('.commit-picker', { timeout: 15000 });
+  await page.locator('.commit-picker-tools button').filter({ hasText: /^清空$/ }).click();
+  await page.locator('.commit-option').first().click();
+  await page.getByRole('button', { name: /导入所选 1 个提交/ }).click();
+  await page.waitForSelector('.editor-root', { timeout: 30000 });
+  await page.waitForFunction(() => document.querySelectorAll('.story-item').length === 1);
+  await page.locator('.btn-animation-settings').click();
+  await page.waitForSelector('.animation-settings-dialog');
+  await setRangeInput(page.getByLabel('设置弹窗的统一打字速度'), 200);
+  await page.waitForTimeout(260);
+  await page.locator('.animation-settings-dialog .btn-primary').click();
+  await page.waitForSelector('.animation-settings-dialog', { state: 'detached' });
+  await page.waitForTimeout(200);
+  await page.evaluate(() => {
+    const state = { checks: 0, failures: 0, maxScrollTop: 0, firstFailure: null };
+    window.__scrollCheck = state;
+    const sample = () => {
+      const row = document.querySelector('.editor-stage-frame .code-line.is-focus');
+      const viewport = document.querySelector('.editor-stage-frame .code-viewport');
+      if (document.querySelector('.preview-transport.is-active') && row && viewport) {
+        const rr = row.getBoundingClientRect();
+        const vr = viewport.getBoundingClientRect();
+        state.checks++;
+        if (rr.top < vr.top - 0.5 || rr.bottom > vr.bottom + 0.5) {
+          state.failures++;
+          state.firstFailure ??= {
+            top: rr.top,
+            bottom: rr.bottom,
+            viewTop: vr.top,
+            viewBottom: vr.bottom,
+            scrollTop: viewport.scrollTop,
+          };
+        }
+        state.maxScrollTop = Math.max(state.maxScrollTop, viewport.scrollTop);
+      }
+      requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  });
+  await page.locator('.preview-main-btn').click();
+  const scrollGates = await advancePreviewUntil(
+    page,
+    () => document.querySelector('.preview-step-label')?.textContent?.includes('本页动画已结束'),
+    30000,
+  );
+  assert.ok(scrollGates.filter((label) => label.includes('按 Hunk')).length >= 2, 'both hunk gates should be hit');
+  const scrollResult = await page.evaluate(() => window.__scrollCheck);
+  assert.ok(scrollResult.checks > 50, `should sample the focused line many times: ${JSON.stringify(scrollResult)}`);
+  assert.equal(
+    scrollResult.failures,
+    0,
+    `the line being typed must never leave the viewport: ${JSON.stringify(scrollResult.firstFailure)}`,
+  );
+  assert.ok(scrollResult.maxScrollTop > 100, `the long-file viewport should scroll: ${JSON.stringify(scrollResult)}`);
+  assert.equal(await page.locator('.editor-stage-frame .code-line').count(), 96);
+  await page.screenshot({ path: path.join(OUT, '13-long-file-scroll.png') });
+  console.log('✓ 96-line/two-hunk file: viewport scrolls and the typed line stays inside it on every sampled frame');
+
+  await page.locator('.topbar-brand').click();
+  await page.waitForSelector('.hub-root');
+  await page.waitForFunction(() => document.querySelectorAll('.project-card').length === 2);
+  const scrollCard = page.locator('.project-card').filter({ hasText: 'e2e-scroll-source' });
+  await scrollCard.hover();
+  await scrollCard.locator('.project-delete').click();
+  await scrollCard.locator('.project-delete.is-confirming').click();
+  await page.waitForFunction(() => document.querySelectorAll('.project-card').length === 1);
+
+  assert.deepEqual(errors, [], 'browser console/page errors: ' + errors.join('\n'));
+  assert.deepEqual(externalRequests, [], 'offline export requested external URLs');
+  console.log('\nALL E2E ASSERTIONS PASSED');
+} catch (err) {
+  console.error('\nE2E FAILED:', err);
+  console.error('server log:\n' + server.getLog());
+  process.exitCode = 1;
+} finally {
+  try { await offlineContext?.close(); } catch {}
+  try { await browser?.close(); } catch {}
+  try { server.child.kill(); } catch {}
+}

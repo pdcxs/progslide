@@ -422,17 +422,23 @@ function FooterBrandControls({
       <p className="field-help">
         项目级设置：左下角文字与右下角页码都会同步到编辑器、放映、总览和离线导出；Canvas 页面保持全幅设计，不显示幻灯片页脚。
       </p>
-      <Field label="左下角文字" hint="例如你的名字、团队名或活动名称；中英文都支持，最多 80 个字符。">
+      <Field
+        label="左下角文字"
+        hint="普通文字或安全内联 HTML；支持 {page}/{total} 页码变量。默认的 {PROGSLIDE 保留原强调色，自定义内容按输入原样显示。"
+      >
         <input
           className="ps-input ps-mono"
           value={value}
           onChange={(e) => onFooterTextChange(e.target.value)}
           placeholder={DEFAULT_FOOTER_TEXT}
           aria-label="左下角页脚文字"
-          maxLength={80}
+          maxLength={500}
           spellCheck={false}
         />
       </Field>
+      <p className="field-help footer-html-help">
+        {'示例：<span class="ps-footer-accent">{</span> MY TALK · {page}/{total}。可用标签：span / b / strong / i / em / u / s / small / code / kbd / br / sub / sup；用 style 调颜色、字号等，事件属性和脚本会被移除。'}
+      </p>
       <div className="footer-page-number-panel">
         <div className="footer-page-number-toggle">
           <div>
@@ -447,7 +453,7 @@ function FooterBrandControls({
         </div>
         <Field
           label="页码样式"
-          hint={'用 {page} 表示当前页、{total} 表示总页数；加 :2 会补零（{page:2} → 01）。可输入任意文字或标点，例如「第 {page} 页 / 共 {total} 页」；清空则不显示页码。'}
+          hint={'用 {page} 表示当前页、{total} 表示总页数；加 :2 会补零（{page:2} → 01）。可输入任意文字、标点或安全内联 HTML（如 <span style="color:#69dbe8">…</span>）；清空则不显示页码。'}
         >
           <input
             className="ps-input ps-mono"
@@ -455,7 +461,7 @@ function FooterBrandControls({
             onChange={(e) => onPageNumberFormatChange(e.target.value)}
             placeholder={DEFAULT_PAGE_NUMBER_FORMAT}
             aria-label="右下角页码样式"
-            maxLength={80}
+            maxLength={500}
             spellCheck={false}
           />
         </Field>

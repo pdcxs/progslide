@@ -140,10 +140,15 @@
   letter-spacing: -0.12em;
 }
 
+.ps-footer-accent {
+  color: var(--th-accent);
+}
+
 .ps-footer-index {
   color: var(--th-text-faint);
   font-weight: 500;
   letter-spacing: 0.1em;
+  margin-left: auto;
   max-width: 55%;
   overflow: hidden;
   text-overflow: ellipsis;

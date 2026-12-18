@@ -38,7 +38,6 @@ import {
   DEFAULT_ANIMATION_DEFAULTS,
   DEFAULT_FOOTER_TEXT,
   DEFAULT_PAGE_NUMBER_FORMAT,
-  formatPageNumber,
   resolveCommitMetaDisplay,
   resolveTerminalCommands,
   resolveTextEyebrow,
@@ -66,6 +65,7 @@ import { ancestorDirectories, buildFileTree, parseGeneratedPaths, type TreeNode 
 import { MarkdownView } from '../shared/markdown';
 import { splitLines } from '../shared/diff';
 import { projectFontCssVars } from '../shared/fonts';
+import { renderFooterTemplate } from '../shared/footerHtml';
 
 export interface SlideMeta {
   index: number;
@@ -187,27 +187,37 @@ function SlideFooter({
   showPageNumber: boolean;
   pageNumberFormat: string;
 }) {
-  const hasGlyph = footerText.startsWith('{');
   const isDefaultFormat = pageNumberFormat === DEFAULT_PAGE_NUMBER_FORMAT;
-  const pageLabel = formatPageNumber(pageNumberFormat, meta.index + 1, meta.total);
+  const page = meta.index + 1;
+  // Keep the original built-in lockup for the untouched default only. Any
+  // customized value renders exactly as written; styling is controlled by the
+  // user's safe inline HTML instead of a hidden leading-brace rule.
+  const leftHtml = renderFooterTemplate(
+    footerText === DEFAULT_FOOTER_TEXT ? '<span class="ps-footer-glyph">{</span>PROGSLIDE' : footerText,
+    page,
+    meta.total,
+  );
+  const customPageHtml = isDefaultFormat ? '' : renderFooterTemplate(pageNumberFormat, page, meta.total);
   return (
     <footer className="ps-footer">
       {footerText.length > 0 && (
         <span className="ps-footer-brand">
-          {hasGlyph && <span className="ps-footer-glyph">{'{'}</span>}
-          <span className="ps-footer-brand-text">{hasGlyph ? footerText.slice(1) : footerText}</span>
+          <span
+            className="ps-footer-brand-text"
+            dangerouslySetInnerHTML={{ __html: leftHtml }}
+          />
         </span>
       )}
-      {showPageNumber && pageLabel.length > 0 && (
-        <span className="ps-footer-index">
-          {isDefaultFormat ? (
+      {showPageNumber && (isDefaultFormat || customPageHtml.length > 0) && (
+        isDefaultFormat ? (
+          <span className="ps-footer-index">
             <>
-              {pad2(meta.index + 1)} <i>/</i> {pad2(meta.total)}
+              {pad2(page)} <i>/</i> {pad2(meta.total)}
             </>
-          ) : (
-            pageLabel
-          )}
-        </span>
+          </span>
+        ) : (
+          <span className="ps-footer-index" dangerouslySetInnerHTML={{ __html: customPageHtml }} />
+        )
       )}
     </footer>
   );

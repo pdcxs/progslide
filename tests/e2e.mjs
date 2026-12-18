@@ -399,7 +399,7 @@ try {
   const footerBrand = page.locator('.editor-stage-frame .ps-footer-brand');
   assert.equal(await footerInput.inputValue(), '{PROGSLIDE');
   assert.equal(await footerBrand.locator('.ps-footer-glyph').innerText(), '{');
-  assert.equal(await footerBrand.locator('.ps-footer-brand-text').innerText(), 'PROGSLIDE');
+  assert.equal(await footerBrand.locator('.ps-footer-brand-text').innerText(), '{PROGSLIDE');
   await footerInput.fill('My Talk');
   await page.waitForTimeout(180);
   assert.equal(await footerBrand.innerText(), 'My Talk');
@@ -409,8 +409,12 @@ try {
   assert.equal(await footerBrand.innerText(), 'My Talk', 'footer text is project-wide across slide kinds');
   await footerInput.fill('{E2E STORY');
   await page.waitForTimeout(180);
-  assert.equal(await footerBrand.locator('.ps-footer-glyph').innerText(), '{');
-  assert.equal(await footerBrand.locator('.ps-footer-brand-text').innerText(), 'E2E STORY');
+  assert.equal(await footerBrand.locator('.ps-footer-glyph').count(), 0, 'custom leading braces are no longer auto-colored');
+  assert.equal(await footerBrand.locator('.ps-footer-brand-text').innerText(), '{E2E STORY');
+  await footerInput.fill('<span class="ps-footer-accent">{</span>E2E STORY');
+  await page.waitForTimeout(180);
+  assert.equal(await footerBrand.locator('.ps-footer-accent').innerText(), '{');
+  assert.equal(await footerBrand.locator('.ps-footer-brand-text').innerText(), '{E2E STORY');
   await page.screenshot({ path: path.join(OUT, '02e-custom-footer.png') });
   await items.nth(5).click();
   await page.waitForSelector('.editor-stage-frame .canvas-embed iframe');
@@ -423,7 +427,7 @@ try {
   assert.equal(await footerInput.inputValue(), '{PROGSLIDE');
   await items.nth(3).click();
   await page.waitForFunction(() => document.querySelectorAll('.editor-stage-frame .code-line').length === 28);
-  assert.equal(await page.locator('.editor-stage-frame .ps-footer-brand-text').innerText(), 'PROGSLIDE');
+  assert.equal(await page.locator('.editor-stage-frame .ps-footer-brand-text').innerText(), '{PROGSLIDE');
 
   // Page-number style: a project-level template with {page}/{total} tokens,
   // presets, padded numbers, custom Chinese text, and a show/hide toggle.
@@ -446,10 +450,15 @@ try {
   await page.waitForTimeout(160);
   assert.equal(await page.locator('.editor-stage-frame .ps-footer-index').count(), 0, 'hiding the page number removes only the right footer label');
   assert.equal(await page.locator('.editor-stage-frame .ps-footer').count(), 1);
-  assert.equal(await page.locator('.editor-stage-frame .ps-footer-brand-text').innerText(), 'PROGSLIDE');
+  assert.equal(await page.locator('.editor-stage-frame .ps-footer-brand-text').innerText(), '{PROGSLIDE');
   await pageNumberToggle.check();
   await page.waitForTimeout(160);
   assert.equal((await page.locator('.editor-stage-frame .ps-footer-index').innerText()).trim(), '04');
+  await pageStyleInput.fill('<span style="color:#69dbe8">PAGE {page} / {total}</span>');
+  await page.waitForTimeout(180);
+  assert.equal((await page.locator('.editor-stage-frame .ps-footer-index').innerText()).trim(), 'PAGE 4 / 7');
+  const styledPageColor = await page.locator('.editor-stage-frame .ps-footer-index span').evaluate((el) => getComputedStyle(el).color);
+  assert.equal(styledPageColor, 'rgb(105, 219, 232)', 'page-number HTML inline style should apply');
   await pageStyleInput.fill('第 {page} 页 / 共 {total} 页');
   await page.waitForTimeout(160);
   console.log('✓ project page number supports templates, presets, padding, custom wording and show/hide');
@@ -462,6 +471,43 @@ try {
   assert.equal(await eyebrowInput.inputValue(), 'A NOTE');
   assert.equal((await page.locator('.editor-stage-frame .eyebrow-line').innerText()).trim(), 'A NOTE');
   assert.equal((await footerIndex.innerText()).trim(), '第 7 页 / 共 7 页', 'custom page-number style is project-wide');
+  // With the left footer empty, the page number must stay pinned to the right edge.
+  await footerInput.fill('');
+  await page.waitForTimeout(160);
+  assert.equal(await page.locator('.editor-stage-frame .ps-footer-brand').count(), 0);
+  assert.equal(await page.locator('.editor-stage-frame .ps-footer-index').count(), 1);
+  const footerAlignment = await page.evaluate(() => {
+    const footer = document.querySelector('.editor-stage-frame .ps-footer');
+    const index = document.querySelector('.editor-stage-frame .ps-footer-index');
+    if (!footer || !index) return null;
+    const f = footer.getBoundingClientRect();
+    const i = index.getBoundingClientRect();
+    return { rightGap: Math.abs(f.right - i.right), leftOffset: i.left - f.left, width: f.width };
+  });
+  assert.ok(footerAlignment && footerAlignment.rightGap < 2, `page number should stay right-aligned without a left label: ${JSON.stringify(footerAlignment)}`);
+  assert.ok(footerAlignment.leftOffset > footerAlignment.width / 2, 'page number should not fall into the left position');
+  // The left footer supports the same {page}/{total} tokens as the right side.
+  await footerInput.fill('{page} · My Talk');
+  await page.waitForTimeout(160);
+  assert.equal(await page.locator('.editor-stage-frame .ps-footer-glyph').count(), 0, 'a page token at the start is not mistaken for an accent glyph');
+  assert.equal((await page.locator('.editor-stage-frame .ps-footer-brand-text').innerText()).trim(), '7 · My Talk');
+  // Manual inline HTML styling: a yellow/green glyph and a red closing brace with tokens.
+  await footerInput.fill('<span class="ps-footer-glyph">{</span><span style="color:#ff6600; font-weight:700">} tail · {page}/{total}</span>');
+  await page.waitForTimeout(180);
+  assert.equal(await page.locator('.editor-stage-frame .ps-footer-glyph').innerText(), '{');
+  assert.match(await page.locator('.editor-stage-frame .ps-footer-brand-text').innerText(), /} tail · 7\/7/);
+  const manualBraceColor = await page.locator('.editor-stage-frame .ps-footer-brand-text span').nth(1).evaluate((el) => getComputedStyle(el).color);
+  assert.equal(manualBraceColor, 'rgb(255, 102, 0)', 'manual inline style should control non-leading braces');
+  // Dangerous tags/attributes are removed while allowed inline formatting survives.
+  await footerInput.fill('<img src=x onerror="window.__footerXss=1"><b style="color:#00ff00" onclick="window.__footerXss=2">safe</b><script>window.__footerXss=3</script>');
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator('.editor-stage-frame .ps-footer img, .editor-stage-frame .ps-footer script, .editor-stage-frame .ps-footer [onclick], .editor-stage-frame .ps-footer [onerror]').count(), 0);
+  assert.equal(await page.evaluate(() => window.__footerXss), undefined);
+  assert.equal(await page.locator('.editor-stage-frame .ps-footer-brand-text b').innerText(), 'safe');
+  assert.equal(await page.locator('.editor-stage-frame .ps-footer-brand-text b').evaluate((el) => getComputedStyle(el).color), 'rgb(0, 255, 0)');
+  await footerInput.fill('{PROGSLIDE');
+  await page.waitForTimeout(160);
+  assert.equal(await page.locator('.editor-stage-frame .ps-footer-glyph').count(), 1);
   await eyebrowInput.fill('MY NOTES');
   await page.waitForTimeout(180);
   assert.equal((await page.locator('.editor-stage-frame .eyebrow-line').innerText()).trim(), 'MY NOTES');

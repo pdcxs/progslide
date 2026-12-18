@@ -4312,6 +4312,12 @@
   margin: 3px 0 0;
 }
 
+.footer-html-help {
+  margin: -2px 0 4px;
+  line-height: 1.55;
+  word-break: break-word;
+}
+
 .footer-page-number-presets {
   display: flex;
   flex-wrap: wrap;

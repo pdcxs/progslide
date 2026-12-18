@@ -393,6 +393,39 @@ try {
   assert.match(resetFontStyle, /JetBrains Mono/);
   console.log('✓ custom body/code fonts apply to the slide and reset to built-ins');
 
+  // Project-level footer text: replaces the hard-coded {PROGSLIDE label on every
+  // non-Canvas slide, supports a custom glyph or plain text, can be hidden, and resets.
+  const footerInput = page.getByLabel('左下角页脚文字');
+  const footerBrand = page.locator('.editor-stage-frame .ps-footer-brand');
+  assert.equal(await footerInput.inputValue(), '{PROGSLIDE');
+  assert.equal(await footerBrand.locator('.ps-footer-glyph').innerText(), '{');
+  assert.equal(await footerBrand.locator('.ps-footer-brand-text').innerText(), 'PROGSLIDE');
+  await footerInput.fill('My Talk');
+  await page.waitForTimeout(180);
+  assert.equal(await footerBrand.innerText(), 'My Talk');
+  assert.equal(await page.locator('.editor-stage-frame .ps-footer-glyph').count(), 0, 'plain custom footer text needs no forced glyph');
+  await items.nth(1).click();
+  await page.waitForSelector('.editor-stage-frame .terminal-typed');
+  assert.equal(await footerBrand.innerText(), 'My Talk', 'footer text is project-wide across slide kinds');
+  await footerInput.fill('{E2E STORY');
+  await page.waitForTimeout(180);
+  assert.equal(await footerBrand.locator('.ps-footer-glyph').innerText(), '{');
+  assert.equal(await footerBrand.locator('.ps-footer-brand-text').innerText(), 'E2E STORY');
+  await page.screenshot({ path: path.join(OUT, '02e-custom-footer.png') });
+  await items.nth(5).click();
+  await page.waitForSelector('.editor-stage-frame .canvas-embed iframe');
+  assert.equal(await page.locator('.editor-stage-frame .ps-footer').count(), 0, 'Canvas slides keep their own full-bleed design');
+  await footerInput.fill('');
+  await page.waitForTimeout(160);
+  assert.equal(await page.locator('.editor-stage-frame .ps-footer-brand').count(), 0, 'clearing the footer text hides the left label');
+  await page.locator('.footer-brand-panel').getByRole('button', { name: '恢复默认' }).click();
+  await page.waitForTimeout(180);
+  assert.equal(await footerInput.inputValue(), '{PROGSLIDE');
+  await items.nth(3).click();
+  await page.waitForFunction(() => document.querySelectorAll('.editor-stage-frame .code-line').length === 28);
+  assert.equal(await page.locator('.editor-stage-frame .ps-footer-brand-text').innerText(), 'PROGSLIDE');
+  console.log('✓ project footer text is customizable, follows all non-Canvas slides, can be hidden and reset');
+
   const oldTotalText = await page.locator('.preview-time').innerText();
   assert.match(oldTotalText, /0:0\d/);
   await page.locator('.preview-main-btn').click();

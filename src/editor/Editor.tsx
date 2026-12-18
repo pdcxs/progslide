@@ -369,6 +369,11 @@ export function Editor({
     [changeProject],
   );
 
+  const updateFooterText = useCallback(
+    (footerText: string | undefined) => changeProject((p) => ({ ...p, footerText })),
+    [changeProject],
+  );
+
   const reorderSlides = useCallback(
     (from: number, to: number) => {
       changeProject((p) => {
@@ -704,6 +709,8 @@ export function Editor({
               onDefaultsChange={updateDefaults}
               fonts={project.fonts}
               onFontsChange={updateFonts}
+              footerText={project.footerText}
+              onFooterTextChange={updateFooterText}
               onChange={updateSlide}
               onDelete={() => {
                 if (selectedSlide.kind === 'commit') {

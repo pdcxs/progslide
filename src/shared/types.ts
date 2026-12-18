@@ -32,6 +32,9 @@ export const DEFAULT_ANIMATION_DEFAULTS: AnimationDefaults = {
   deleteMode: 'block',
 };
 
+/** Default project-level text in the lower-left slide footer. */
+export const DEFAULT_FOOTER_TEXT = '{PROGSLIDE';
+
 export interface SlideBase {
   id: string;
   kind: SlideKind;
@@ -229,6 +232,8 @@ export interface Project {
   defaults: AnimationDefaults;
   /** Optional project-wide custom font families for slides and code. */
   fonts?: ProjectFonts;
+  /** Custom lower-left footer text; missing uses DEFAULT_FOOTER_TEXT, empty hides it. */
+  footerText?: string;
   /** Versioned presentation defaults; v2 makes every slide pause before its first animation. */
   behaviorVersion?: number;
 }

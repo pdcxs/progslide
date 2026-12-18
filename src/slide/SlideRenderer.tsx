@@ -34,7 +34,12 @@ import type {
   TextSlide,
   ProjectFonts,
 } from '../shared/types';
-import { DEFAULT_ANIMATION_DEFAULTS, resolveCommitMetaDisplay, resolveTerminalCommands } from '../shared/types';
+import {
+  DEFAULT_ANIMATION_DEFAULTS,
+  DEFAULT_FOOTER_TEXT,
+  resolveCommitMetaDisplay,
+  resolveTerminalCommands,
+} from '../shared/types';
 import type { Appearance, ThemeFamilyId } from '../shared/themes';
 import { DEFAULT_APPEARANCE, DEFAULT_THEME, themeCssVars } from '../shared/themes';
 import { fileStatusLabel } from '../shared/defaults';
@@ -79,6 +84,8 @@ export interface SlideRendererProps {
   appearance?: Appearance;
   defaults?: AnimationDefaults;
   fonts?: ProjectFonts;
+  /** Custom text in the lower-left slide footer; empty hides the brand label. */
+  footerText?: string;
   /** Playback speed multiplier from the preview/deck transport. */
   playbackSpeed?: number;
 }
@@ -110,6 +117,7 @@ export function SlideRenderer({
   appearance = DEFAULT_APPEARANCE,
   defaults = DEFAULT_ANIMATION_DEFAULTS,
   fonts,
+  footerText = DEFAULT_FOOTER_TEXT,
   playbackSpeed = 1,
 }: SlideRendererProps) {
   let body: ReactNode;
@@ -147,18 +155,21 @@ export function SlideRenderer({
       style={{ ...themeCssVars(theme, appearance), ...projectFontCssVars(fonts) } as CSSProperties}
     >
       {body}
-      {slide.kind !== 'canvas' && <SlideFooter meta={meta} />}
+      {slide.kind !== 'canvas' && <SlideFooter meta={meta} footerText={footerText} />}
     </div>
   );
 }
 
-function SlideFooter({ meta }: { meta: SlideMeta }) {
+function SlideFooter({ meta, footerText }: { meta: SlideMeta; footerText: string }) {
+  const hasGlyph = footerText.startsWith('{');
   return (
     <footer className="ps-footer">
-      <span className="ps-footer-brand">
-        <span className="ps-footer-glyph">{'{'}</span>
-        PROGSLIDE
-      </span>
+      {footerText.length > 0 && (
+        <span className="ps-footer-brand">
+          {hasGlyph && <span className="ps-footer-glyph">{'{'}</span>}
+          <span className="ps-footer-brand-text">{hasGlyph ? footerText.slice(1) : footerText}</span>
+        </span>
+      )}
       <span className="ps-footer-index">
         {pad2(meta.index + 1)} <i>/</i> {pad2(meta.total)}
       </span>

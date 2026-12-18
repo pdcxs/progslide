@@ -29,6 +29,7 @@ import type {
   TypingMode,
 } from '../shared/types';
 import {
+  DEFAULT_FOOTER_TEXT,
   DELETE_MODE_LABEL,
   ENTRANCE_LABEL,
   PAUSE_MODE_LABEL,
@@ -102,6 +103,8 @@ export interface InspectorProps {
   onDefaultsChange: (patch: Partial<AnimationDefaults>) => void;
   fonts?: ProjectFonts;
   onFontsChange: (patch: Partial<ProjectFonts>) => void;
+  footerText?: string;
+  onFooterTextChange: (footerText: string | undefined) => void;
   onChange: (next: Slide) => void;
   onDelete: () => void;
   onDuplicate: () => void;
@@ -124,6 +127,8 @@ export function Inspector({
   onDefaultsChange,
   fonts,
   onFontsChange,
+  footerText,
+  onFooterTextChange,
   onChange,
   onDelete,
   onDuplicate,
@@ -178,6 +183,7 @@ export function Inspector({
         />
         <DefaultsControls defaults={defaults} onDefaultsChange={onDefaultsChange} />
         <FontControls fonts={fonts} onFontsChange={onFontsChange} />
+        <FooterBrandControls footerText={footerText} onFooterTextChange={onFooterTextChange} />
         <section className="panel-section start-gate-section" aria-label="首段动画设置">
           <div className="focus-lens-row">
             <div>
@@ -344,6 +350,46 @@ function FontControls({
             <option key={name} value={name} />
           ))}
         </datalist>
+      </Field>
+    </section>
+  );
+}
+
+function FooterBrandControls({
+  footerText,
+  onFooterTextChange,
+}: {
+  footerText?: string;
+  onFooterTextChange: (footerText: string | undefined) => void;
+}) {
+  const value = footerText ?? DEFAULT_FOOTER_TEXT;
+  const customized = footerText !== undefined && footerText !== DEFAULT_FOOTER_TEXT;
+  return (
+    <section className="panel-section footer-brand-panel" aria-label="幻灯片页脚文字">
+      <div className="section-title-row">
+        <div className="section-title">幻灯片页脚</div>
+        <button
+          type="button"
+          className="fonts-reset-btn"
+          disabled={!customized}
+          onClick={() => onFooterTextChange(undefined)}
+        >
+          恢复默认
+        </button>
+      </div>
+      <p className="field-help">
+        {'项目级设置：这段文字显示在除 Canvas 外每页的左下角。以 { 开头时首个 { 会使用强调色；清空可隐藏左下角文字，右下角页码仍保留。'}
+      </p>
+      <Field label="左下角文字" hint="例如你的名字、团队名或活动名称；中英文都支持，最多 80 个字符。">
+        <input
+          className="ps-input ps-mono"
+          value={value}
+          onChange={(e) => onFooterTextChange(e.target.value)}
+          placeholder={DEFAULT_FOOTER_TEXT}
+          aria-label="左下角页脚文字"
+          maxLength={80}
+          spellCheck={false}
+        />
       </Field>
     </section>
   );

@@ -122,6 +122,15 @@
   display: flex;
   align-items: center;
   gap: 7px;
+  min-width: 0;
+  max-width: calc(100% - 80px);
+}
+
+.ps-footer-brand-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ps-footer-glyph {

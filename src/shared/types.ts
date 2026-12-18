@@ -120,6 +120,26 @@ export function resolveCommitMetaDisplay(slide: Pick<CommitSlide, 'metaDisplay'>
   };
 }
 
+export type CommitCornerMode = 'default' | 'hash' | 'custom' | 'none';
+
+/** Per-slide content for the top-right corner of a commit slide. */
+export interface CommitCornerDisplay {
+  mode: CommitCornerMode;
+  /** Used in custom mode; supports {hash}/{fullHash}/{page}/{total} and optional safe inline HTML. */
+  customText: string;
+}
+
+export const DEFAULT_COMMIT_CORNER_TEMPLATE = '{hash} · {page:2} / {total:2}';
+
+export function resolveCommitCornerDisplay(slide: Pick<CommitSlide, 'cornerDisplay'>): CommitCornerDisplay {
+  const display = slide.cornerDisplay;
+  const mode = display?.mode;
+  return {
+    mode: mode === 'hash' || mode === 'custom' || mode === 'none' ? mode : 'default',
+    customText: typeof display?.customText === 'string' ? display.customText : '',
+  };
+}
+
 /** An unchanged repository file shown alongside the changed files of a slide. */
 export interface ContextFile {
   path: string;
@@ -144,6 +164,8 @@ export interface CommitSlide extends SlideBase {
   contextFiles?: ContextFile[];
   /** Which commit details to show; missing fields use the full default set. */
   metaDisplay?: Partial<CommitMetaDisplay>;
+  /** Top-right corner content; missing uses the original hash + page-number layout. */
+  cornerDisplay?: Partial<CommitCornerDisplay>;
   treeBefore: string[];
   treeAfter: string[];
   treeTruncated?: boolean;

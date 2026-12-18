@@ -354,6 +354,50 @@ try {
   assert.match(await page.locator('.editor-stage-frame .commit-meta').innerText(), /林默[\s\S]*2026[\s\S]*个文件[\s\S]*断点/);
   console.log('✓ commit details: default full row, partial toggles + custom text, hide-all, and restore-all');
 
+  // Commit top-right corner: default hash + page, hash-only, custom content
+  // with hash/page tokens and safe HTML, or completely hidden.
+  const commitCorner = page.locator('.editor-stage-frame .commit-top-right');
+  const commitHash = page.locator('.editor-stage-frame .commit-hash');
+  const commitCounter = page.locator('.editor-stage-frame .commit-counter');
+  const cornerModeButtons = page.locator('.inspector .segmented[aria-label="提交页右上角显示方式"] button');
+  const originalHash = await commitHash.innerText();
+  assert.match(originalHash, /^#[0-9a-f]+$/);
+  assert.equal((await commitCounter.innerText()).trim(), '04 / 07');
+  assert.equal(await commitCorner.locator('.commit-hash').count(), 1);
+  await cornerModeButtons.filter({ hasText: '仅哈希' }).click();
+  await page.waitForTimeout(180);
+  assert.equal(await commitHash.innerText(), originalHash, 'hash-only keeps the short hash pill');
+  assert.equal(await commitCounter.count(), 0, 'hash-only hides the page number');
+  await cornerModeButtons.filter({ hasText: '自定义' }).click();
+  await page.waitForTimeout(180);
+  const cornerInput = page.getByLabel('提交页右上角自定义内容');
+  assert.equal(await cornerInput.inputValue(), '{hash} · {page:2} / {total:2}');
+  assert.equal((await page.locator('.editor-stage-frame .commit-corner-custom').innerText()).trim(), `${originalHash.slice(1)} · 04 / 07`);
+  await cornerInput.fill('<span style="color:#69dbe8">{hash}</span> · {page:2}/{total:2}');
+  await page.waitForTimeout(180);
+  assert.equal((await page.locator('.editor-stage-frame .commit-corner-custom').innerText()).trim(), `${originalHash.slice(1)} · 04/07`);
+  const cornerColor = await page.locator('.editor-stage-frame .commit-corner-custom span').evaluate((el) => getComputedStyle(el).color);
+  assert.equal(cornerColor, 'rgb(105, 219, 232)', 'commit corner custom HTML style should apply');
+  await page.screenshot({ path: path.join(OUT, '02g-commit-corner.png') });
+  await cornerInput.fill('{fullHash}');
+  await page.waitForTimeout(180);
+  assert.match((await page.locator('.editor-stage-frame .commit-corner-custom').innerText()).trim(), /^[0-9a-f]{40}$/);
+  await cornerInput.fill('');
+  await page.waitForTimeout(180);
+  assert.equal(await page.locator('.editor-stage-frame .commit-corner-custom').count(), 0, 'empty custom corner content hides the right side');
+  assert.equal((await commitCorner.innerText()).trim(), '');
+  await cornerModeButtons.filter({ hasText: '不显示' }).click();
+  await page.waitForTimeout(180);
+  assert.equal(await page.locator('.editor-stage-frame .commit-hash').count(), 0);
+  assert.equal(await page.locator('.editor-stage-frame .commit-counter').count(), 0);
+  assert.equal(await page.locator('.editor-stage-frame .commit-corner-custom').count(), 0);
+  assert.equal((await commitCorner.innerText()).trim(), '');
+  await cornerModeButtons.filter({ hasText: '默认' }).click();
+  await page.waitForTimeout(180);
+  assert.equal(await page.locator('.editor-stage-frame .commit-hash').count(), 1);
+  assert.equal((await page.locator('.editor-stage-frame .commit-counter').innerText()).trim(), '04 / 07');
+  console.log('✓ commit top-right corner: default, hash only, custom hash/page tokens + HTML styling, empty and hidden');
+
   // Project fonts: custom UI and code families apply to the slide preview; reset restores built-ins.
   const codeFontInput = page.getByLabel('自定义代码字体');
   const uiFontInput = page.getByLabel('自定义正文字体');

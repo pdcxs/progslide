@@ -65,8 +65,9 @@ import { ancestorDirectories, buildFileTree, parseGeneratedPaths, type TreeNode 
 import { MarkdownView } from '../shared/markdown';
 import { splitLines } from '../shared/diff';
 import { projectFontCssVars } from '../shared/fonts';
-import { renderFooterTemplate } from '../shared/footerHtml';
+import { renderCommitCornerTemplate, renderFooterTemplate } from '../shared/footerHtml';
 import { useReflowMotion } from '../shared/reflowMotion';
+import { resolveCommitCornerDisplay } from '../shared/types';
 
 export interface SlideMeta {
   index: number;
@@ -350,6 +351,18 @@ function CommitView({
   const caption = (slide.caption || '').replace(/\s+/g, ' ').trim();
   const initials = (slide.commit.author || '?').trim().slice(0, 1).toUpperCase() || '?';
   const metaDisplay = resolveCommitMetaDisplay(slide);
+  const cornerDisplay = resolveCommitCornerDisplay(slide);
+  const cornerPage = meta.index + 1;
+  const cornerHtml =
+    cornerDisplay.mode === 'custom'
+      ? renderCommitCornerTemplate(
+          cornerDisplay.customText,
+          slide.commit.shortHash,
+          slide.commit.hash,
+          cornerPage,
+          meta.total,
+        )
+      : '';
   const customMeta = metaDisplay.customText.trim();
   const metaParts: ReactNode[] = [];
   if (metaDisplay.showAuthor) {
@@ -609,11 +622,24 @@ function CommitView({
           <span className="crumb-sep">/</span>
           <span className="commit-kind">COMMIT</span>
         </div>
-        <div className="commit-top-right">
-          {metaDisplay.showHash && <span className="commit-hash">#{slide.commit.shortHash}</span>}
-          <span className="commit-counter">
-            {pad2(meta.index + 1)} / {pad2(meta.total)}
-          </span>
+        <div className={`commit-top-right ${cornerDisplay.mode === 'none' ? 'is-empty' : ''}`}>
+          {cornerDisplay.mode === 'none' ? null : cornerDisplay.mode === 'hash' ? (
+            <span className="commit-hash">#{slide.commit.shortHash}</span>
+          ) : cornerDisplay.mode === 'custom' ? (
+            cornerHtml ? (
+              <span
+                className="commit-corner-custom"
+                dangerouslySetInnerHTML={{ __html: cornerHtml }}
+              />
+            ) : null
+          ) : (
+            <>
+              {metaDisplay.showHash && <span className="commit-hash">#{slide.commit.shortHash}</span>}
+              <span className="commit-counter">
+                {pad2(cornerPage)} / {pad2(meta.total)}
+              </span>
+            </>
+          )}
         </div>
       </div>
 

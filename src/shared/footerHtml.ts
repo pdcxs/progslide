@@ -95,3 +95,21 @@ export function sanitizeFooterHtml(html: string): string {
 export function renderFooterTemplate(template: string, page: number, total: number): string {
   return sanitizeFooterHtml(formatPageNumber(template, page, total));
 }
+
+/**
+ * Custom top-right commit corner text. {hash}/{shortHash} expand to the short
+ * hash, {fullHash} to the full hash, and page tokens work as in the footer.
+ */
+export function renderCommitCornerTemplate(
+  template: string,
+  hash: string,
+  fullHash: string,
+  page: number,
+  total: number,
+): string {
+  const withHash = template.replace(
+    /\{(hash|shortHash|fullHash)\}/g,
+    (_match, token: 'hash' | 'shortHash' | 'fullHash') => (token === 'fullHash' ? fullHash : hash),
+  );
+  return renderFooterTemplate(withHash, page, total);
+}

@@ -15,6 +15,8 @@ import type {
   CanvasSlide,
   CommitFile,
   CommitMetaDisplay,
+  CommitCornerDisplay,
+  CommitCornerMode,
   CommitSlide,
   DeleteMode,
   EntranceAnimation,
@@ -31,6 +33,7 @@ import type {
 import {
   DEFAULT_FOOTER_TEXT,
   DEFAULT_PAGE_NUMBER_FORMAT,
+  DEFAULT_COMMIT_CORNER_TEMPLATE,
   DEFAULT_TEXT_EYEBROWS,
   DELETE_MODE_LABEL,
   ENTRANCE_LABEL,
@@ -38,6 +41,7 @@ import {
   SLIDE_KIND_LABEL,
   clampTypingSpeed,
   resolveCommitMetaDisplay,
+  resolveCommitCornerDisplay,
   resolveTerminalCommands,
   resolveTextEyebrow,
 } from '../shared/types';
@@ -604,6 +608,11 @@ function CommitFields({
   const metaDisplay = resolveCommitMetaDisplay(slide);
   const patchMeta = (next: Partial<CommitMetaDisplay>) =>
     patch({ metaDisplay: { ...metaDisplay, ...next } });
+  const cornerDisplay = resolveCommitCornerDisplay(slide);
+  const patchCorner = (next: Partial<CommitCornerDisplay>) =>
+    patch({ cornerDisplay: { ...cornerDisplay, ...next } });
+  const changeCornerMode = (mode: CommitCornerMode) =>
+    patchCorner(mode === 'custom' && !cornerDisplay.customText ? { mode, customText: DEFAULT_COMMIT_CORNER_TEMPLATE } : { mode });
   const effectiveSpeed = clampTypingSpeed(slide.typingSpeed ?? defaults.typingSpeed);
   const effectiveZoom = slide.zoomScale ?? defaults.zoomScale;
   const zoomPercent = Math.round(effectiveZoom * 100);
@@ -721,6 +730,69 @@ function CommitFields({
             maxLength={160}
           />
         </Field>
+      </section>
+
+      <section className="panel-section commit-corner-section" aria-label="提交页右上角显示设置">
+        <div className="section-title-row">
+          <div className="section-title">右上角信息</div>
+          {cornerDisplay.mode === 'custom' && (
+            <button
+              type="button"
+              className="fonts-reset-btn"
+              onClick={() => patchCorner({ customText: DEFAULT_COMMIT_CORNER_TEMPLATE })}
+            >
+              恢复默认模板
+            </button>
+          )}
+        </div>
+        <p className="field-help">
+          控制提交页右上角显示的内容：默认是短哈希胶囊和页码；可以只保留哈希、完全隐藏，或输入自定义文字/HTML。
+        </p>
+        <Field label="显示方式">
+          <Segmented<CommitCornerMode>
+            value={cornerDisplay.mode}
+            onChange={changeCornerMode}
+            ariaLabel="提交页右上角显示方式"
+            size="compact"
+            options={[
+              { value: 'default', label: '默认' },
+              { value: 'hash', label: '仅哈希' },
+              { value: 'custom', label: '自定义' },
+              { value: 'none', label: '不显示' },
+            ]}
+          />
+        </Field>
+        {cornerDisplay.mode === 'default' && (
+          <p className="field-help">默认显示短哈希胶囊和页码；「提交详情」里的「提交哈希」开关仍可隐藏哈希，此时右上角只显示页码。</p>
+        )}
+        {cornerDisplay.mode === 'hash' && (
+          <p className="field-help">只显示 <code>#短哈希</code> 胶囊，不显示页码；不受下方「提交详情」的哈希开关影响。</p>
+        )}
+        {cornerDisplay.mode === 'none' && (
+          <p className="field-help">右上角完全隐藏；左侧的仓库名和 COMMIT 标识不受影响。</p>
+        )}
+        {cornerDisplay.mode === 'custom' && (
+          <>
+            <Field
+              label="自定义内容"
+              hint={'变量：{hash} / {shortHash} 短哈希，{fullHash} 完整哈希，{page}/{total} 当前页/总页数（加 :2 补零）。支持安全内联 HTML；留空则不显示。'}
+            >
+              <textarea
+                className="ps-textarea ps-mono"
+                rows={3}
+                value={cornerDisplay.customText}
+                onChange={(e) => patchCorner({ customText: e.target.value })}
+                placeholder={DEFAULT_COMMIT_CORNER_TEMPLATE}
+                aria-label="提交页右上角自定义内容"
+                maxLength={300}
+                spellCheck={false}
+              />
+            </Field>
+            <p className="field-help footer-html-help">
+              {'示例：<span style="color:#69dbe8">{hash}</span> · {page:2}/{total:2}；只显示 hash code 可填 {hash}。'}
+            </p>
+          </>
+        )}
       </section>
 
       <section className="panel-section">

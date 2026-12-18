@@ -2,7 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { AnimationDefaults, CommitFile, CommitSlide, PauseMode, Project, Slide, TerminalSlide } from '../../src/shared/types';
-import { DEFAULT_ANIMATION_DEFAULTS, DEFAULT_PAGE_NUMBER_FORMAT, formatPageNumber, resolveTextEyebrow } from '../../src/shared/types';
+import {
+  DEFAULT_ANIMATION_DEFAULTS,
+  DEFAULT_PAGE_NUMBER_FORMAT,
+  formatPageNumber,
+  resolveCommitCornerDisplay,
+  resolveTextEyebrow,
+} from '../../src/shared/types';
+import { renderCommitCornerTemplate } from '../../src/shared/footerHtml';
 import { computeFileDiff, splitLines } from '../../src/shared/diff';
 import { detectFunctions, findEnclosingFunction } from '../../src/shared/functions';
 import { normalizeProject } from '../../src/shared/importing';
@@ -1212,5 +1219,16 @@ describe('slide chrome settings', () => {
     expect(resolveTextEyebrow({ layout: 'content' })).toBe('A NOTE');
     expect(resolveTextEyebrow({ layout: 'content', eyebrow: '章节 1' })).toBe('章节 1');
     expect(resolveTextEyebrow({ layout: 'hero', eyebrow: '' })).toBe('');
+  });
+
+  it('expands commit-corner hash/page tokens and resolves display modes', () => {
+    expect(renderCommitCornerTemplate('{hash} · {page:2}/{total:2}', 'abc1234', 'abc1234full', 4, 7)).toBe('abc1234 · 04/07');
+    expect(renderCommitCornerTemplate('{shortHash} / {fullHash} / {page} / {total}', 'abc1234', 'abc1234full', 4, 7)).toBe('abc1234 / abc1234full / 4 / 7');
+    expect(resolveCommitCornerDisplay({})).toEqual({ mode: 'default', customText: '' });
+    expect(resolveCommitCornerDisplay({ cornerDisplay: { mode: 'none' } })).toEqual({ mode: 'none', customText: '' });
+    expect(resolveCommitCornerDisplay({ cornerDisplay: { mode: 'custom', customText: '{hash}' } })).toEqual({
+      mode: 'custom',
+      customText: '{hash}',
+    });
   });
 });

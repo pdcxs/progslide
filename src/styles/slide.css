@@ -267,6 +267,17 @@
   letter-spacing: 0.09em;
 }
 
+.commit-corner-custom {
+  display: inline-block;
+  max-width: 70vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--th-text-faint);
+  letter-spacing: 0.04em;
+  text-transform: none;
+}
+
 .commit-header {
   flex: none;
   margin-top: 15px;

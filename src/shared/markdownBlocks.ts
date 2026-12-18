@@ -6,13 +6,14 @@
 
 export type MarkdownBlock =
   | { id: string; type: 'code'; lang: string; text: string }
+  | { id: string; type: 'math'; text: string }
   | { id: string; type: 'heading'; level: number; text: string }
   | { id: string; type: 'hr' }
   | { id: string; type: 'quote'; raw: string }
   | { id: string; type: 'list'; ordered: boolean; items: Array<{ id: string; text: string }> }
   | { id: string; type: 'paragraph'; text: string };
 
-export type MarkdownUnitKind = 'paragraph' | 'heading' | 'list-item' | 'code' | 'quote';
+export type MarkdownUnitKind = 'paragraph' | 'heading' | 'list-item' | 'code' | 'quote' | 'math';
 
 export interface MarkdownUnit {
   id: string;
@@ -48,6 +49,24 @@ export function parseMarkdownBlocks(source: string): MarkdownBlock[] {
       continue;
     }
     const id = `b${key++}`;
+    if (/^\s*\$\$/.test(line)) {
+      // Display math: either $$ ... $$ on one line, or a fenced $$ block.
+      const single = /^\s*\$\$([\s\S]+?)\$\$\s*$/.exec(line);
+      if (single) {
+        out.push({ id, type: 'math', text: single[1].trim() });
+        i++;
+        continue;
+      }
+      const body: string[] = [];
+      i++;
+      while (i < lines.length && !/^\s*\$\$\s*$/.test(lines[i])) {
+        body.push(lines[i]);
+        i++;
+      }
+      if (i < lines.length) i++;
+      out.push({ id, type: 'math', text: body.join('\n').trim() });
+      continue;
+    }
     if (/^\s*```/.test(line)) {
       const lang = line.trim().replace(/^```/, '').trim();
       const body: string[] = [];
@@ -112,6 +131,8 @@ export function parseMarkdownBlocks(source: string): MarkdownBlock[] {
 /** Strip the inline Markdown syntax to get the visible characters in a unit. */
 export function markdownPlainText(raw: string): string {
   return raw
+    .replace(/\\\((.+?)\\\)/g, '$1')
+    .replace(/\$([^$\n]+?)\$/g, '$1')
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
     .replace(/`+([^`]+?)`+/g, '$1')
@@ -142,6 +163,8 @@ export function markdownUnits(source: string): MarkdownUnit[] {
       for (const item of block.items) units.push(unit(item.id, 'list-item', markdownPlainText(item.text)));
     } else if (block.type === 'code') {
       units.push(unit(block.id, 'code', block.text));
+    } else if (block.type === 'math') {
+      units.push(unit(block.id, 'math', block.text));
     } else if (block.type === 'quote') {
       const plain = block.raw
         .split('\n')

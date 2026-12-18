@@ -1,5 +1,20 @@
 import { Fragment, type ReactNode } from 'react';
+import katex from 'katex';
 import { markdownPlainText, parseMarkdownBlocks, type MarkdownBlock } from './markdownBlocks';
+
+function renderMath(tex: string, displayMode: boolean): string {
+  try {
+    return katex.renderToString(tex, {
+      displayMode,
+      throwOnError: false,
+      strict: 'ignore',
+      trust: false,
+      output: 'html',
+    });
+  } catch {
+    return tex;
+  }
+}
 
 function safeHref(href: string): string | null {
   const trimmed = href.trim();
@@ -11,7 +26,7 @@ function inline(text: string, keyPrefix = 'i'): ReactNode[] {
   const out: ReactNode[] = [];
   let key = 0;
   const pattern =
-    /(`+)([^`]+?)\1|\*\*([^*]+?)\*\*|__([^_]+?)__|\*([^*\n]+?)\*|_([^_\n]+?)_|\[([^\]]+)\]\(([^)\s]+)\)/g;
+    /(`+)([^`]+?)\1|\*\*([^*]+?)\*\*|__([^_]+?)__|\*([^*\n]+?)\*|_([^_\n]+?)_|\[([^\]]+)\]\(([^)\s]+)\)|\\\((.+?)\\\)|\$([^$\n]+?)\$/g;
   let last = 0;
   const pushPlain = (value: string) => {
     if (!value) return;
@@ -50,6 +65,14 @@ function inline(text: string, keyPrefix = 'i'): ReactNode[] {
       } else {
         out.push(<Fragment key={`${keyPrefix}-x-${key++}`}>{m[0]}</Fragment>);
       }
+    } else if (m[9] !== undefined || m[10] !== undefined) {
+      out.push(
+        <span
+          className="md-math-inline"
+          key={`${keyPrefix}-m-${key++}`}
+          dangerouslySetInnerHTML={{ __html: renderMath(m[9] ?? m[10] ?? '', false) }}
+        />,
+      );
     }
     last = m.index + m[0].length;
   }
@@ -128,6 +151,29 @@ function renderMarkdownBlocks(blocks: MarkdownBlock[], visible?: VisibleTextUnit
           </code>
         </pre>,
       );
+      return;
+    }
+    if (block.type === 'math') {
+      const plain = block.text;
+      const total = Array.from(plain).length;
+      const count = countFor(visible, block.id, total);
+      if (count <= 0) return;
+      if (count >= total) {
+        out.push(
+          <div
+            className="md-math-block"
+            key={block.id}
+            dangerouslySetInnerHTML={{ __html: renderMath(block.text, true) }}
+          />,
+        );
+      } else {
+        out.push(
+          <div className="md-math-block md-typing" key={block.id}>
+            {sliceChars(plain, count)}
+            <span className="md-type-caret" aria-hidden="true" />
+          </div>,
+        );
+      }
       return;
     }
     if (block.type === 'quote') {

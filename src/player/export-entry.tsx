@@ -1,5 +1,6 @@
 import '@fontsource-variable/manrope/wght.css';
 import '@fontsource-variable/jetbrains-mono/wght.css';
+import 'katex/dist/katex.min.css';
 import '../styles/base.css';
 import '../styles/slide.css';
 import '../styles/player.css';

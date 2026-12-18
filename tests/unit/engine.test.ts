@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import type { AnimationDefaults, CommitFile, CommitSlide, PauseMode, Project, Slide, TerminalSlide } from '../../src/shared/types';
 import { DEFAULT_ANIMATION_DEFAULTS } from '../../src/shared/types';
 import { computeFileDiff, splitLines } from '../../src/shared/diff';
@@ -23,6 +25,8 @@ import {
   type TextSnapshot,
 } from '../../src/shared/program';
 import { markdownUnits } from '../../src/shared/markdownBlocks';
+import { MarkdownView } from '../../src/shared/markdown';
+import { parseMarkdownBlocks } from '../../src/shared/markdownBlocks';
 
 function file(partial: Partial<CommitFile> & Pick<CommitFile, 'path' | 'oldContent' | 'newContent'>): CommitFile {
   return {
@@ -1135,5 +1139,22 @@ describe('terminal program', () => {
       { type: 'text-reveal-set', unitId: 'b2-i0', count: units[2].chars },
       { type: 'text-reveal-set', unitId: 'b3-i1', count: units[5].chars },
     ]);
+  });
+});
+
+describe('markdown math formulas', () => {
+  it('parses inline/display math as units and renders KaTeX HTML', () => {
+    const source = '行内 $E = mc^2$ 公式。\n\n$$\n\\int_0^1 x^2 dx = \\frac{1}{3}\n$$';
+    const blocks = parseMarkdownBlocks(source);
+    expect(blocks.map((block) => block.type)).toEqual(['paragraph', 'math']);
+    const units = markdownUnits(source);
+    expect(units.map((unit) => unit.kind)).toEqual(['paragraph', 'math']);
+    expect(units[1].text).toContain('\\int_0^1');
+    const html = renderToStaticMarkup(createElement(MarkdownView, { source }));
+    expect(html).toContain('md-math-inline');
+    expect(html).toContain('md-math-block');
+    expect(html).toContain('katex-display');
+    expect(html).not.toContain('$E = mc^2$');
+    expect(html).not.toContain('\\frac{1}{3}');
   });
 });

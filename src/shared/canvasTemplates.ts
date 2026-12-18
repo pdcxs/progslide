@@ -172,6 +172,236 @@ const COMMIT_GRAPH = `<style>
 })();
 </script>`;
 
+const POINTER_ARROW = `<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #071018; color: #edf4ef; font-family: "Manrope", "Segoe UI", sans-serif; }
+  .scene { position: relative; width: 100%; height: 100%; overflow: hidden;
+    background: radial-gradient(860px 520px at 80% 16%, rgba(105,219,232,.15), transparent 68%),
+      radial-gradient(760px 520px at 12% 94%, rgba(197,243,106,.11), transparent 68%), #071018; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; outline: none; }
+  .copy { position: absolute; inset: 0; pointer-events: none; }
+  .eyebrow { position: absolute; left: 5.6%; top: 8.4%; font: 600 12px/1 "JetBrains Mono", Consolas, monospace; letter-spacing: .2em; color: #c5f36a; opacity: .9; }
+  h2 { position: absolute; left: 5.4%; top: 12.6%; margin: 0; max-width: 82%; font-size: clamp(28px, 4.6vw, 64px); font-weight: 680; letter-spacing: -.045em; line-height: 1.05; }
+  h2 em { font-style: normal; color: #c5f36a; }
+  .sub { position: absolute; left: 5.6%; top: 31%; margin: 0; color: #a5bbb4; font-size: clamp(12px, 1.45vw, 19px); }
+  .hints { position: absolute; left: 5.6%; bottom: 6%; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 17px; color: #92a9a1; font-size: clamp(11px, 1.08vw, 15px); }
+  kbd { display: inline-block; padding: 4px 7px; border: 1px solid rgba(197,243,106,.28); border-radius: 6px; background: rgba(7,18,24,.7); color: #dff7b6; font: 600 10px/1 "JetBrains Mono", Consolas, monospace; }
+  .status { position: absolute; right: 5.6%; bottom: 6%; display: flex; align-items: center; gap: 9px; color: #7c938d; font: 500 clamp(10px, .95vw, 13px) "JetBrains Mono", Consolas, monospace; letter-spacing: .06em; }
+  .status b { color: #69dbe8; font-size: 1.3em; }
+  .pulse-dot { width: 8px; height: 8px; border-radius: 50%; background: #c5f36a; box-shadow: 0 0 12px rgba(197,243,106,.65); }
+</style>
+<div class="scene">
+  <canvas id="graph" tabindex="0" aria-label="Pointer-following interactive canvas: move the mouse, click or use the arrow keys"></canvas>
+  <div class="copy">
+    <div class="eyebrow">LIVE CANVAS / POINTER LAB</div>
+    <h2>跟着你的指针，<em>画一条轨迹。</em></h2>
+    <p class="sub">箭头会平滑地指向鼠标或键盘光标；点击一下，留下一个提交节点。</p>
+    <div class="hints">
+      <span><kbd>移动鼠标</kbd> 指向</span>
+      <span><kbd>点击</kbd> 提交</span>
+      <span><kbd>← ↑ ↓ →</kbd> 移动键盘目标</span>
+      <span><kbd>Space</kbd> / <kbd>Enter</kbd> 提交</span>
+      <span><kbd>R</kbd> 重置</span>
+    </div>
+    <div class="status"><span class="pulse-dot"></span><span id="mode">鼠标跟随</span><span>·</span><b id="commitCount">0</b><span>commits</span></div>
+  </div>
+</div>
+<script>
+(() => {
+  const canvas = document.getElementById('graph');
+  const ctx = canvas.getContext('2d');
+  const countEl = document.getElementById('commitCount');
+  const modeEl = document.getElementById('mode');
+  const MONO = '"JetBrains Mono", Consolas, monospace';
+  let w = 0, h = 0;
+  let target = { x: .64, y: .53 };
+  let keyboardTarget = { x: .64, y: .53 };
+  let pointer = { x: .64, y: .53 };
+  let mouseMode = true;
+  let commits = 0;
+  let ripples = [];
+  let trail = [];
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  function resize() {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    w = window.innerWidth;
+    h = window.innerHeight;
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+  function setPointerFromMouse(e) {
+    const r = canvas.getBoundingClientRect();
+    target.x = clamp((e.clientX - r.left) / r.width, 0, 1);
+    target.y = clamp((e.clientY - r.top) / r.height, 0, 1);
+    keyboardTarget = { ...target };
+    mouseMode = true;
+    modeEl.textContent = '鼠标跟随';
+  }
+  function commit() {
+    commits += 1;
+    countEl.textContent = String(commits);
+    const sx = pointer.x * w, sy = pointer.y * h;
+    ripples.push({ x: sx, y: sy, born: performance.now(), n: commits });
+    if (ripples.length > 14) ripples.shift();
+  }
+  canvas.addEventListener('pointermove', setPointerFromMouse);
+  canvas.addEventListener('pointerdown', (e) => {
+    setPointerFromMouse(e);
+    commit();
+  });
+  window.addEventListener('pointerleave', () => {
+    mouseMode = false;
+    target = { ...keyboardTarget };
+    modeEl.textContent = '键盘控制';
+  });
+  window.addEventListener('keydown', (e) => {
+    if (e.key === ' ' || e.key === 'Enter') {
+      e.preventDefault();
+      commit();
+      return;
+    }
+    if (e.key === 'r' || e.key === 'R') {
+      e.preventDefault();
+      commits = 0;
+      countEl.textContent = '0';
+      ripples = [];
+      trail = [];
+      keyboardTarget = { x: .64, y: .53 };
+      target = { ...keyboardTarget };
+      mouseMode = false;
+      modeEl.textContent = '键盘控制';
+      return;
+    }
+    const step = .045;
+    let moved = false;
+    if (e.key === 'ArrowLeft') { keyboardTarget.x = clamp(keyboardTarget.x - step, .04, .96); moved = true; }
+    if (e.key === 'ArrowRight') { keyboardTarget.x = clamp(keyboardTarget.x + step, .04, .96); moved = true; }
+    if (e.key === 'ArrowUp') { keyboardTarget.y = clamp(keyboardTarget.y - step, .08, .9); moved = true; }
+    if (e.key === 'ArrowDown') { keyboardTarget.y = clamp(keyboardTarget.y + step, .08, .9); moved = true; }
+    if (moved) {
+      e.preventDefault();
+      mouseMode = false;
+      target = { ...keyboardTarget };
+      modeEl.textContent = '键盘移动';
+    }
+  });
+  function drawGrid(t) {
+    const gap = Math.max(30, Math.min(48, w / 27));
+    ctx.fillStyle = 'rgba(184,214,205,.12)';
+    for (let x = gap; x < w; x += gap) {
+      for (let y = gap; y < h; y += gap) {
+        const tw = .55 + .45 * Math.sin((x + y) * .013 + t * .8);
+        ctx.globalAlpha = tw * .45;
+        ctx.fillRect(x, y, 1.2, 1.2);
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+  function frame(now) {
+    const t = now / 1000;
+    pointer.x += (target.x - pointer.x) * .105;
+    pointer.y += (target.y - pointer.y) * .105;
+    const sx = w * .11, sy = h * .79;
+    const px = pointer.x * w, py = pointer.y * h;
+    const dx = px - sx, dy = py - sy;
+    const angle = Math.atan2(dy, dx);
+    ctx.clearRect(0, 0, w, h);
+    drawGrid(t);
+    trail.push({ x: px, y: py, t });
+    if (trail.length > 44) trail.shift();
+    ctx.save();
+    ctx.lineCap = 'round';
+    // soft trail of the recent pointer positions
+    for (let i = 1; i < trail.length; i++) {
+      const a = i / trail.length;
+      ctx.globalAlpha = a * .26;
+      ctx.strokeStyle = '#69dbe8';
+      ctx.lineWidth = Math.max(1, a * 3);
+      ctx.beginPath();
+      ctx.moveTo(trail[i - 1].x, trail[i - 1].y);
+      ctx.lineTo(trail[i].x, trail[i].y);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    // dashed sight line
+    ctx.setLineDash([4, 10]);
+    ctx.strokeStyle = 'rgba(184,214,205,.22)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(px, py); ctx.stroke();
+    ctx.setLineDash([]);
+    // main arrow: follows the smoothed pointer and always points at it
+    const length = Math.hypot(dx, dy);
+    const head = Math.max(14, Math.min(24, w * .018));
+    ctx.lineWidth = Math.max(3, Math.min(6, w * .0034));
+    const grad = ctx.createLinearGradient(sx, sy, px, py);
+    grad.addColorStop(0, '#c5f36a'); grad.addColorStop(1, '#69dbe8');
+    ctx.strokeStyle = grad;
+    ctx.shadowColor = 'rgba(197,243,106,.45)';
+    ctx.shadowBlur = 16;
+    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(px, py); ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(px, py);
+    ctx.lineTo(px - Math.cos(angle - .48) * head, py - Math.sin(angle - .48) * head);
+    ctx.moveTo(px, py);
+    ctx.lineTo(px - Math.cos(angle + .48) * head, py - Math.sin(angle + .48) * head);
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    // source hub
+    ctx.fillStyle = '#0a161c'; ctx.strokeStyle = '#c5f36a'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(sx, sy, 11, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#c5f36a'; ctx.beginPath(); ctx.arc(sx, sy, 3.5, 0, Math.PI * 2); ctx.fill();
+    // pointer reticle
+    const pulse = 15 + 4 * Math.sin(t * 3.2);
+    ctx.strokeStyle = mouseMode ? '#c5f36a' : '#69dbe8';
+    ctx.globalAlpha = .88; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(px, py, pulse, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(px, py, 3, 0, Math.PI * 2); ctx.fillStyle = ctx.strokeStyle; ctx.fill();
+    ctx.globalAlpha = 1;
+    // click / key commit ripples
+    for (const ripple of ripples) {
+      const age = (now - ripple.born) / 1000;
+      if (age > 1.6) continue;
+      const p = age / 1.6;
+      const radius = 16 + p * 74;
+      ctx.globalAlpha = (1 - p) * .85;
+      ctx.strokeStyle = '#69dbe8'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(ripple.x, ripple.y, radius, 0, Math.PI * 2); ctx.stroke();
+      ctx.globalAlpha = (1 - p) * .9;
+      ctx.fillStyle = '#dff7b6';
+      ctx.font = '600 11px ' + MONO;
+      ctx.textAlign = 'left';
+      ctx.fillText('commit #' + ripple.n, ripple.x + 24, ripple.y - 18 - p * 18);
+    }
+    ctx.globalAlpha = 1;
+    // small telemetry label
+    ctx.fillStyle = 'rgba(126,150,145,.75)';
+    ctx.font = '500 10px ' + MONO;
+    ctx.textAlign = 'left';
+    ctx.fillText('DRAG YOUR POINTER · ' + Math.round(pointer.x * 100) + '% / ' + Math.round(pointer.y * 100) + '%', 42, h - 34);
+    ctx.restore();
+    window.__pointerLab = {
+      getState: () => ({
+        mode: modeEl.textContent,
+        commits,
+        targetX: Math.round(target.x * w),
+        targetY: Math.round(target.y * h),
+        tipX: Math.round(pointer.x * w),
+        tipY: Math.round(pointer.y * h),
+        angle: Math.atan2(dy, dx),
+        width: w,
+        height: h,
+      }),
+    };
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>`;
+
 const BLANK = `<style>
   html, body { margin: 0; height: 100%; background: #081017; color: #eaf3ee; font-family: "Manrope", "Segoe UI", sans-serif; }
   body { display: grid; place-items: center; }
@@ -195,6 +425,12 @@ export const CANVAS_TEMPLATES: CanvasTemplate[] = [
     name: '空白画布',
     description: '从一个干净的 HTML 文档开始。',
     html: BLANK,
+  },
+  {
+    id: 'pointer-arrow',
+    name: '鼠标与键盘箭头',
+    description: '鼠标跟随的发光箭头：移动指针控制方向，点击 / 空格 / 回车留下提交节点，方向键移动键盘目标，R 重置。',
+    html: POINTER_ARROW,
   },
 ];
 

@@ -971,6 +971,7 @@ const TEXT_UNIT_KIND_LABEL: Record<string, string> = {
   'list-item': '列表',
   code: '代码',
   quote: '引用',
+  math: '公式',
 };
 
 function TextFields({ slide, onChange }: { slide: TextSlide; onChange: (next: Slide) => void }) {
@@ -1012,7 +1013,7 @@ function TextFields({ slide, onChange }: { slide: TextSlide; onChange: (next: Sl
         </Field>
         <Field
           label="正文（轻量 Markdown）"
-          hint="支持 **粗体**、*斜体*、`行内代码`、列表、引用、链接和 ``` 代码块。正文里的 HTML 会按文字显示。"
+          hint="支持 **粗体**、*斜体*、`行内代码`、列表、引用、链接、``` 代码块，以及 $...$ 行内公式、$$...$$ 独立公式块（KaTeX 渲染）。正文里的 HTML 会按文字显示。"
         >
           <textarea
             className="ps-textarea text-markdown-input"

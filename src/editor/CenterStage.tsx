@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Pause, Play, RotateCcw, Square } from 'lucide-react';
+import { Pause, Play, RotateCcw, SkipBack, Square } from 'lucide-react';
 import type { Project, Slide } from '../shared/types';
 import { SLIDE_KIND_LABEL } from '../shared/types';
 import { getStaticSnapshot } from '../shared/program';
@@ -185,6 +185,16 @@ export function CenterStage({
           aria-label="停止预览"
         >
           <Square size={12} fill="currentColor" />
+        </button>
+        <button
+          type="button"
+          className="preview-prev-btn"
+          onClick={() => playback.previousCheckpoint()}
+          disabled={!previewActive || playback.program.steps.length === 0 || (isWaiting && playback.cursor < 0)}
+          title="回到上一段动画并暂停（会停在上一个空格停顿处）"
+          aria-label="上一段动画（暂停）"
+        >
+          <SkipBack size={14} />
         </button>
         <button
           type="button"

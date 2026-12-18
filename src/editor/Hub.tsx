@@ -385,10 +385,11 @@ export function Hub({
           <section className="hub-projects">
             <div className="hub-section-head">
               <div>
-                <div className="hub-section-eyebrow">YOUR WORKSPACE</div>
-                <h2>继续你的故事</h2>
+                <div className="hub-section-eyebrow">ALL PROJECTS</div>
+                <h2>所有项目</h2>
+                <p className="hub-all-projects-note">所有已保存的项目都在这里；每张卡片右上角都可以单独删除，删除前需要再点一次确认。</p>
               </div>
-              {projects.length > 0 && <span className="hub-section-count">{projects.length} 个演示</span>}
+              {projects.length > 0 && <span className="hub-section-count">共 {projects.length} 个项目</span>}
             </div>
             {loadError && (
               <div className="hub-error-panel" role="alert">
@@ -470,7 +471,7 @@ export function Hub({
                         }}
                       >
                         {deletingId === project.id ? <LoaderCircle size={14} className="spin" /> : <Trash2 size={14} />}
-                        {confirming && <span>确认删除？</span>}
+                        <span>{confirming ? '确认删除？' : '删除'}</span>
                       </button>
                     </article>
                   );

@@ -944,7 +944,8 @@ try {
   assert.ok(exportedHtml.includes('__PROGSLIDE_PROJECT__'));
   assert.ok(!exportedHtml.includes(ROOT), 'export should not contain the local workspace path');
   assert.ok(fs.statSync(exportPath).size > 250_000);
-  assert.ok(fs.statSync(exportPath).size < 2_000_000);
+  // KaTeX brings its own math fonts into the fully self-contained offline file.
+  assert.ok(fs.statSync(exportPath).size < 6_000_000);
 
   offlineContext = await browser.newContext({ viewport: { width: 1440, height: 900 }, offline: true });
   const offline = await offlineContext.newPage();
@@ -980,7 +981,51 @@ try {
   const canvasFrame = offline.frameLocator('.canvas-embed iframe');
   assert.equal(await canvasFrame.locator('canvas#graph').count(), 1);
   assert.equal(await offline.locator('.canvas-embed iframe').getAttribute('sandbox'), 'allow-scripts');
+  await offline.keyboard.press('Space'); // dismiss the canvas slide's start gate
+  await offline.waitForSelector('.deck-phase-dot[data-phase="done"]', { timeout: 3000 });
+  await offline.waitForTimeout(250);
   await offline.screenshot({ path: path.join(OUT, '06-export-offline-canvas.png') });
+  // The Pulse Canvas slide is interactive offline: mouse aims the arrow, click
+  // commits, keyboard moves the target and Space adds another commit.
+  const pointerFrame = offline.frames().find((frame) => frame !== offline.mainFrame());
+  assert.ok(pointerFrame, 'canvas iframe should be available');
+  await pointerFrame.waitForFunction(() => typeof window.__pointerLab?.getState === 'function');
+  const iframeBox = await offline.locator('.canvas-embed iframe').boundingBox();
+  assert.ok(iframeBox);
+  const pointerX = iframeBox.x + iframeBox.width * 0.77;
+  const pointerY = iframeBox.y + iframeBox.height * 0.43;
+  await offline.mouse.move(pointerX, pointerY);
+  await offline.waitForTimeout(520);
+  let pointerState = await pointerFrame.evaluate(() => window.__pointerLab.getState());
+  assert.match(pointerState.mode, /鼠标跟随/);
+  assert.ok(Math.abs(pointerState.targetX / pointerState.width - 0.77) < 0.035, `arrow should aim at mouse: ${JSON.stringify(pointerState)}`);
+  assert.ok(Math.abs(pointerState.targetY / pointerState.height - 0.43) < 0.035, `arrow should aim at mouse: ${JSON.stringify(pointerState)}`);
+  assert.equal(pointerState.commits, 0);
+  await offline.mouse.click(pointerX, pointerY);
+  await offline.waitForTimeout(180);
+  pointerState = await pointerFrame.evaluate(() => window.__pointerLab.getState());
+  assert.equal(pointerState.commits, 1, 'clicking the interactive canvas should create a commit node');
+  await canvasFrame.locator('canvas#graph').focus();
+  const beforeKeyX = pointerState.targetX;
+  await offline.keyboard.press('ArrowLeft');
+  await offline.waitForTimeout(180);
+  pointerState = await pointerFrame.evaluate(() => window.__pointerLab.getState());
+  assert.match(pointerState.mode, /键盘/);
+  assert.ok(pointerState.targetX < beforeKeyX - 15, `keyboard arrows should move the target: ${JSON.stringify(pointerState)}`);
+  await offline.keyboard.press('Space');
+  await offline.waitForTimeout(160);
+  pointerState = await pointerFrame.evaluate(() => window.__pointerLab.getState());
+  assert.equal(pointerState.commits, 2, 'Space inside the focused canvas should create another commit node');
+  assert.match(await offline.locator('.deck-top-count').innerText(), /06\s*\/\s*07/, 'canvas keys must not advance the deck');
+  await offline.screenshot({ path: path.join(OUT, '06b-interactive-pointer-canvas.png') });
+  // Move to the outro text slide: its display formula must render offline with inlined KaTeX fonts.
+  await offline.evaluate(() => document.querySelector('.canvas-embed iframe')?.blur());
+  await goToDeckSlide(offline, 7);
+  await offline.waitForSelector('.ps-slide .md-math-block .katex-display', { timeout: 6000 });
+  assert.equal(await offline.locator('.ps-slide .md-math-block .katex-display').count(), 1);
+  assert.equal(await offline.locator('.ps-slide .md-math-block .katex-html').count(), 1);
+  assert.ok((await offline.locator('.ps-slide .md-math-block').innerText()).length > 0);
+  await offline.screenshot({ path: path.join(OUT, '07b-offline-math.png') });
   assert.equal(externalRequests.length, 0, 'export must make no external requests');
   await offlineContext.close();
   offlineContext = null;
@@ -993,6 +1038,11 @@ try {
   await page.locator('.topbar-brand').click();
   await page.waitForSelector('.hub-root');
   await page.waitForFunction(() => document.querySelectorAll('.project-card').length === 1);
+  assert.equal(await page.locator('.hub-section-head h2').innerText(), '所有项目');
+  assert.match(await page.locator('.hub-section-count').innerText(), /共 1 个项目/);
+  assert.equal(await page.locator('.project-card .project-delete').count(), 1);
+  assert.equal(await page.locator('.project-card .project-delete').first().isVisible(), true);
+  assert.match(await page.locator('.project-card .project-delete').first().innerText(), /删除/);
   await page.locator('.hub-nav-import').click();
   await page.waitForSelector('.import-dialog');
   const repoPath = path.join(ROOT, 'demo', 'pulse-source');
@@ -1143,6 +1193,26 @@ try {
     { timeout: 2000 },
   );
   assert.deepEqual(await page.locator('.editor-stage-frame .md-list li').allInnerTexts(), ['加粗的文字']);
+  // Rewind to the previous animation segment: it pauses at the earlier gate
+  // with the earlier snapshot restored, and Space can replay from there.
+  await page.locator('.preview-prev-btn').click();
+  await page.waitForFunction(
+    () => document.querySelector('.preview-step-label')?.textContent?.includes('等待按空格继续 · 文本第 1 项'),
+    null,
+    { timeout: 2000 },
+  );
+  assert.equal(await page.locator('.editor-stage-frame .md-list').count(), 0, 'rewind restores the earlier hidden state');
+  assert.equal(await page.locator('.preview-transport.is-waiting').count(), 1, 'rewind must pause at the previous gate');
+  const rewoundTime = await page.locator('.preview-time').innerText();
+  await page.waitForTimeout(250);
+  assert.equal(await page.locator('.preview-time').innerText(), rewoundTime, 'rewound state must stay paused until resumed');
+  await page.keyboard.press('Space');
+  await page.waitForFunction(
+    () => document.querySelector('.preview-step-label')?.textContent?.includes('文本第 2 项'),
+    null,
+    { timeout: 2000 },
+  );
+  assert.deepEqual(await page.locator('.editor-stage-frame .md-list li').allInnerTexts(), ['加粗的文字']);
   await page.keyboard.press('Space');
   await page.waitForFunction(
     () => document.querySelector('.preview-step-label')?.textContent?.includes('本页动画已结束'),
@@ -1155,6 +1225,17 @@ try {
   await setRangeInput(page.getByLabel('全局打字速度'), 60);
   await page.waitForTimeout(220);
   console.log('✓ text slide: selected list items await Space and reveal by typing or instantly');
+
+  // Math formulas: inline $...$ and display $$...$$ both render through KaTeX.
+  await page.getByLabel('Markdown 正文').fill('## 数学公式\n\n行内公式 $E = mc^2$ 与 $\\frac{a}{b}$。\n\n$$\n\\int_0^1 x^2\\,dx = \\frac{1}{3}\n$$');
+  await page.waitForTimeout(320);
+  assert.equal(await page.locator('.editor-stage-frame .md-math-inline').count(), 2);
+  assert.equal(await page.locator('.editor-stage-frame .md-math-inline .katex').count(), 2);
+  assert.equal(await page.locator('.editor-stage-frame .md-math-block').count(), 1);
+  assert.equal(await page.locator('.editor-stage-frame .md-math-block .katex-display').count(), 1);
+  assert.ok((await page.locator('.editor-stage-frame .md-math-block').innerText()).includes('∫'));
+  await page.screenshot({ path: path.join(OUT, '08c-math-formulas.png') });
+  console.log('✓ math formulas: inline and display LaTeX render with KaTeX in the text slide');
 
   // Custom Canvas slide with the default animated-canvas template.
   await page.locator('.add-slide-btn').click();
@@ -1189,6 +1270,12 @@ try {
   await page.locator('.topbar-brand').click();
   await page.waitForSelector('.hub-root');
   await page.waitForFunction(() => document.querySelectorAll('.project-card').length === 2);
+  // Every saved project is listed, and each card exposes its own visible delete control.
+  assert.match(await page.locator('.hub-section-count').innerText(), /共 2 个项目/);
+  assert.equal(await page.locator('.project-card .project-delete').count(), 2);
+  for (let i = 0; i < 2; i++) {
+    assert.equal(await page.locator('.project-card').nth(i).locator('.project-delete').isVisible(), true);
+  }
   const testCard = page.locator('.project-card').filter({ hasText: 'E2E 导入项目' });
   await testCard.hover();
   await testCard.locator('.project-delete').click();

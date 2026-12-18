@@ -37,6 +37,8 @@ export interface SlidePlayback extends PlaybackView {
   pause: () => void;
   toggle: () => void;
   restart: () => void;
+  /** Jump back to the previous wait-gate (or slide start) and keep the timeline paused there. */
+  previousCheckpoint: () => boolean;
   skipToFinal: () => void;
 }
 
@@ -252,6 +254,40 @@ export function useSlidePlayback(
     publish(rt);
   }, [publish]);
 
+  const previousCheckpoint = useCallback(() => {
+    const rt = runtimeRef.current;
+    const currentProgram = programRef.current;
+    const steps = currentProgram.steps;
+    if (steps.length === 0 || rt.phase === 'ready') return false;
+    if (rt.phase === 'waiting' && rt.cursor < 0) return false;
+    const cursor = rt.phase === 'done' ? steps.length : rt.cursor;
+    let targetGate = -1;
+    for (let i = 0; i < steps.length && i < cursor; i++) {
+      if (steps[i].waitForUser) targetGate = i;
+    }
+    if (targetGate >= 0) {
+      let snapshot = currentProgram.initial;
+      for (let i = 0; i <= targetGate; i++) {
+        const action = steps[i].action;
+        if (action) snapshot = applyProgramAction(slideRef.current, snapshot, action);
+      }
+      rt.snapshot = snapshot;
+      rt.cursor = targetGate;
+      rt.remaining = 0;
+      rt.phase = 'waiting';
+      publish(rt);
+      return true;
+    }
+    // No earlier gate: go back to the slide's opening frame, paused. In a deck
+    // with a start gate this is the "press Space to begin" frame.
+    rt.snapshot = currentProgram.initial;
+    rt.cursor = -1;
+    rt.remaining = 0;
+    rt.phase = waitBeforeStart ? 'waiting' : 'paused';
+    publish(rt);
+    return true;
+  }, [publish, waitBeforeStart]);
+
   const setSpeed = useCallback((speed: number) => {
     const clamped = Math.max(0.25, Math.min(4, speed));
     speedRef.current = clamped;
@@ -269,6 +305,7 @@ export function useSlidePlayback(
     pause,
     toggle,
     restart,
+    previousCheckpoint,
     skipToFinal,
   };
 }

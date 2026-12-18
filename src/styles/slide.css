@@ -2204,3 +2204,36 @@
   box-shadow: 0 0 8px rgba(var(--th-accent-rgb), 0.5);
   animation: ps-caret 1s steps(2, start) infinite;
 }
+
+/* KaTeX math in Markdown text slides. KaTeX brings its own font faces and
+   layout; these rules only keep colors inherited from the active theme. */
+.md-math-inline {
+  display: inline-block;
+  margin: 0 0.08em;
+  vertical-align: middle;
+}
+
+.md-math-inline .katex {
+  font-size: 1em;
+}
+
+.md-math-block {
+  margin: 14px 0;
+  padding: 2px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  color: inherit;
+}
+
+.md-math-block .katex-display {
+  margin: 0;
+}
+
+.md-math-block .katex {
+  font-size: 1.08em;
+}
+
+.md-math-block.md-typing {
+  font-family: var(--font-mono);
+  white-space: pre-wrap;
+}

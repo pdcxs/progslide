@@ -317,7 +317,7 @@ const commit3 = makeCommitSlide(
 );
 
 const canvasTemplatesSource = fs.readFileSync(path.join(root, 'src', 'shared', 'canvasTemplates.ts'), 'utf8');
-const canvasMatch = /const COMMIT_GRAPH = `([\s\S]*?)`;\n\nconst BLANK =/.exec(canvasTemplatesSource);
+const canvasMatch = /const POINTER_ARROW = `([\s\S]*?)`;\n\nconst BLANK =/.exec(canvasTemplatesSource);
 if (!canvasMatch) throw new Error('Unable to find the default Canvas template.');
 const canvas = {
   id: 'demo-slide-canvas',
@@ -336,7 +336,7 @@ const outro = {
   title: '代码的历史，也是思考的历史。',
   layout: 'content',
   markdown:
-    '每一个 `git commit`，都封存了一次选择。\n\n把 ProgSlide 指向你的仓库，下一段被看见的过程，由你来写。',
+    '每一个 `git commit`，都封存了一次选择。\n\n清晰的思路，常常从简洁的公式开始：\n\n$$\\sum_{i=1}^{n} i = \\frac{n(n+1)}{2}$$\n\n把 ProgSlide 指向你的仓库，下一段被看见的过程，由你来写。',
 };
 
 const now = '2026-12-18T09:00:00.000Z';

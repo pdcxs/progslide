@@ -665,6 +665,13 @@
   white-space: nowrap;
 }
 
+.hub-all-projects-note {
+  margin: 8px 0 0;
+  color: #81968f;
+  font-size: 11px;
+  line-height: 1.55;
+}
+
 .hub-projects {
   position: relative;
   z-index: 2;
@@ -862,8 +869,9 @@
 
 .project-delete {
   position: absolute;
-  right: 17px;
-  bottom: 82px;
+  top: 20px;
+  right: 20px;
+  bottom: auto;
   z-index: 3;
   display: flex;
   align-items: center;
@@ -872,10 +880,10 @@
   padding: 0 8px;
   border: 1px solid rgba(255, 137, 119, 0.16);
   border-radius: 8px;
-  background: rgba(7, 15, 19, 0.78);
-  color: #9bb2aa;
+  background: rgba(7, 15, 19, 0.9);
+  color: #c8aaa3;
   font-size: 10.5px;
-  opacity: 0;
+  opacity: 1;
   backdrop-filter: blur(10px);
   transition:
     opacity 0.18s ease,
@@ -2364,7 +2372,8 @@
   background: rgba(11, 20, 23, 0.9);
 }
 
-.preview-stop-btn {
+.preview-stop-btn,
+.preview-prev-btn {
   display: grid;
   flex: none;
   place-items: center;
@@ -2379,11 +2388,13 @@
     color 0.16s ease;
 }
 
-.preview-stop-btn:disabled {
+.preview-stop-btn:disabled,
+.preview-prev-btn:disabled {
   opacity: 0.28;
 }
 
-.preview-stop-btn:not(:disabled):hover {
+.preview-stop-btn:not(:disabled):hover,
+.preview-prev-btn:not(:disabled):hover {
   background: rgba(255, 255, 255, 0.08);
   color: #fff;
 }

@@ -18,6 +18,7 @@ import {
   Pause,
   Play,
   RotateCcw,
+  SkipBack,
   X,
 } from 'lucide-react';
 import type { Project } from '../shared/types';
@@ -173,6 +174,7 @@ export function DeckPlayer({ project, startIndex = 0, onExit, standalone = false
     prev: goPrev,
     togglePlay: () => playbackRef.current.toggle(),
     restart: () => playbackRef.current.restart(),
+    previousAnimation: () => playbackRef.current.previousCheckpoint(),
     toggleFullscreen: () => void toggleFullscreen(),
     exit,
     toggleOverview,
@@ -185,6 +187,7 @@ export function DeckPlayer({ project, startIndex = 0, onExit, standalone = false
     prev: goPrev,
     togglePlay: () => playbackRef.current.toggle(),
     restart: () => playbackRef.current.restart(),
+    previousAnimation: () => playbackRef.current.previousCheckpoint(),
     toggleFullscreen: () => void toggleFullscreen(),
     exit,
     toggleOverview,
@@ -238,6 +241,10 @@ export function DeckPlayer({ project, startIndex = 0, onExit, standalone = false
         case 'R':
           e.preventDefault();
           actions.restart();
+          break;
+        case 'Backspace':
+          e.preventDefault();
+          actions.previousAnimation();
           break;
         case 'f':
         case 'F':
@@ -440,6 +447,16 @@ export function DeckPlayer({ project, startIndex = 0, onExit, standalone = false
             aria-label={mainTitle}
           >
             {isPlaying ? <Pause size={21} fill="currentColor" /> : isDone ? <RotateCcw size={19} /> : <Play size={21} fill="currentColor" />}
+          </button>
+          <button
+            type="button"
+            className="deck-icon-btn"
+            onClick={() => playback.previousCheckpoint()}
+            disabled={playback.program.steps.length === 0 || (isWaiting && playback.cursor < 0)}
+            title="上一段动画并暂停（Backspace）"
+            aria-label="上一段动画（暂停）"
+          >
+            <SkipBack size={17} />
           </button>
           <button
             type="button"

@@ -20,6 +20,7 @@ const OUT = path.join(ROOT, 'test-results', 'e2e');
 const DATA = path.join(ROOT, 'test-results', 'e2e-data');
 const LIFECYCLE_REPO = path.join(ROOT, 'test-results', 'e2e-lifecycle-source');
 const SCROLL_REPO = path.join(ROOT, 'test-results', 'e2e-scroll-source');
+const EXAMPLE_HUNK_REPO = path.join(ROOT, 'test-results', 'e2e-example-hunk-source');
 const PORT = 8899;
 const BASE = `http://127.0.0.1:${PORT}`;
 
@@ -86,6 +87,36 @@ function makeScrollRepo() {
 }
 
 makeScrollRepo();
+
+function makeExampleHunkRepo() {
+  fs.rmSync(EXAMPLE_HUNK_REPO, { recursive: true, force: true });
+  fs.mkdirSync(path.join(EXAMPLE_HUNK_REPO, 'src'), { recursive: true });
+  const git = (...args) =>
+    execFileSync('git', ['-c', 'core.quotepath=false', ...args], {
+      cwd: EXAMPLE_HUNK_REPO,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    }).trim();
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.name', 'Hunk Tester');
+  git('config', 'user.email', 'hunk@example.com');
+  git('config', 'core.autocrlf', 'false');
+  const lib = path.join(EXAMPLE_HUNK_REPO, 'src', 'lib.rs');
+  const first = ['pub fn test() {', '  println!("Hello, test!");', '}', ''].join('\n');
+  fs.writeFileSync(lib, first, 'utf8');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'feat: add the first function');
+  const second =
+    first +
+    '\n' +
+    ['pub fn another_hunk() {', '  println!("This is another hunk of code.");', '}', ''].join('\n');
+  fs.writeFileSync(lib, second, 'utf8');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'feat: append a second function');
+}
+
+makeExampleHunkRepo();
 
 function startServer() {
   const child = spawn(process.execPath, ['server/index.mjs'], {
@@ -1015,6 +1046,74 @@ try {
   await scrollCard.hover();
   await scrollCard.locator('.project-delete').click();
   await scrollCard.locator('.project-delete.is-confirming').click();
+  await page.waitForFunction(() => document.querySelectorAll('.project-card').length === 1);
+
+  // -------------------------------------------------------------------------
+  // 9. Exact report: appending a second Rust function must enlarge only the
+  //    inserted function — never the unchanged first function/context.
+  // -------------------------------------------------------------------------
+  await page.locator('.hub-nav-import').click();
+  await page.waitForSelector('.import-dialog');
+  await page.getByLabel('本地仓库路径').fill(EXAMPLE_HUNK_REPO);
+  await page.getByRole('button', { name: /读取提交/ }).click();
+  await page.waitForSelector('.commit-picker', { timeout: 15000 });
+  await page.locator('.commit-picker-tools button').filter({ hasText: /^清空$/ }).click();
+  await page.locator('.commit-option').first().click();
+  await page.getByRole('button', { name: /导入所选 1 个提交/ }).click();
+  await page.waitForSelector('.editor-root', { timeout: 30000 });
+  await page.waitForFunction(() => document.querySelectorAll('.story-item').length === 1);
+  assert.match(await page.locator('.story-item').innerText(), /append a second function/);
+  await page.locator('.preview-main-btn').click();
+  await page.waitForSelector('.editor-stage-frame .code-line.in-focus-hunk', { timeout: 6000 });
+  await page.waitForFunction(
+    () => (document.querySelector('.editor-stage-frame .code-line.is-focus .code-text')?.textContent ?? '').includes('another_hunk'),
+    null,
+    { timeout: 8000 },
+  );
+  await page.locator('.preview-main-btn').click();
+  await page.waitForFunction(() => document.querySelector('.preview-step-label')?.textContent?.includes('已暂停'));
+  const exactHunk = await page.evaluate(() => {
+    const rows = [...document.querySelectorAll('.editor-stage-frame .code-line')].map((row) => ({
+      id: row.getAttribute('data-line-id') ?? '',
+      text: row.querySelector('.code-text')?.textContent ?? '',
+      inHunk: row.classList.contains('in-focus-hunk'),
+      font: parseFloat(getComputedStyle(row).fontSize),
+    }));
+    return { rows, chip: document.querySelector('.editor-stage-frame .code-focus-chip')?.textContent ?? '' };
+  });
+  const unchangedFunction = exactHunk.rows.filter((row) => ['o0', 'o1', 'o2'].includes(row.id));
+  assert.equal(unchangedFunction.length, 3);
+  assert.deepEqual(
+    unchangedFunction.map((row) => row.text),
+    ['pub fn test() {', '  println!("Hello, test!");', '}'],
+  );
+  for (const row of unchangedFunction) {
+    assert.equal(row.inHunk, false, 'the unchanged first function must never be enlarged');
+    assert.ok(Math.abs(row.font - 13.5) < 0.12, `unchanged function font should stay 13.5px, got ${row.font}`);
+  }
+  const enlargedRows = exactHunk.rows.filter((row) => row.inHunk);
+  assert.ok(enlargedRows.length > 0);
+  for (const row of enlargedRows) {
+    const lineIndex = Number(row.id.slice(1));
+    assert.equal(row.id[0], 'n', 'only newly inserted lines (id n*) may be enlarged');
+    assert.ok(lineIndex >= 3 && lineIndex < 7, `only the appended block (new lines 3..6) may be enlarged, got ${row.id}`);
+    assert.ok(Math.abs(row.font - 16.2) < 0.12, `inserted function line should be ~16.2px, got ${row.font}`);
+  }
+  assert.ok(enlargedRows.some((row) => row.text.includes('another_hunk')));
+  assert.ok(exactHunk.rows.some((row) => !row.inHunk && Math.abs(row.font - 13.5) < 0.12), 'non-hunk code must exist at normal size');
+  assert.match(exactHunk.chip, /聚焦 Hunk 1\/1/);
+  await page.screenshot({ path: path.join(OUT, '14-appended-function-hunk.png') });
+  await page.locator('.preview-stop-btn').click();
+  await page.waitForTimeout(180);
+  console.log('✓ appended-function example: only new lines 3..6 enlarge; the unchanged first function and context stay at 13.5px');
+
+  await page.locator('.topbar-brand').click();
+  await page.waitForSelector('.hub-root');
+  await page.waitForFunction(() => document.querySelectorAll('.project-card').length === 2);
+  const exampleCard = page.locator('.project-card').filter({ hasText: 'e2e-example-hunk-source' });
+  await exampleCard.hover();
+  await exampleCard.locator('.project-delete').click();
+  await exampleCard.locator('.project-delete.is-confirming').click();
   await page.waitForFunction(() => document.querySelectorAll('.project-card').length === 1);
 
   assert.deepEqual(errors, [], 'browser console/page errors: ' + errors.join('\n'));

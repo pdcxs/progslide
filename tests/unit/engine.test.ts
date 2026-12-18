@@ -521,6 +521,86 @@ describe('commit program', () => {
     expect(normalized(run({ ...variant, focusLens: false }).snapshot)).toEqual(normalized(withoutLens.final));
   });
 
+  it('never enlarges the unchanged function above an appended function (real-world example)', () => {
+    const oldContent = [
+      'pub fn test() {',
+      '  println!("Hello, test!");',
+      '}',
+      '',
+    ].join('\n');
+    const newContent = oldContent + '\n' + [
+      'pub fn another_hunk() {',
+      '  println!("This is another hunk of code.");',
+      '}',
+      '',
+    ].join('\n');
+    const diff = computeFileDiff(oldContent, newContent);
+    expect(diff.hunks).toHaveLength(1);
+    expect(diff.blocks).toHaveLength(1);
+    const block = diff.blocks[0];
+    expect(block).toMatchObject({ oldStart: 3, newStart: 3 });
+    expect(block.inserted).toEqual(['', 'pub fn another_hunk() {', '  println!("This is another hunk of code.");', '}']);
+    expect(block.deleted).toEqual([]);
+
+    const variant = commitSlide({
+      files: [
+        file({
+          path: 'src/lib.rs',
+          language: 'rust',
+          oldContent,
+          newContent,
+        }),
+      ],
+      treeBefore: ['src/lib.rs'],
+      treeAfter: ['src/lib.rs'],
+      pauseMode: 'hunk',
+      typingSpeed: 1000,
+    });
+    const program = buildCommitProgram(variant);
+    const focusSteps = program.steps.filter((s) => s.action?.type === 'focus-hunk');
+    expect(focusSteps).toHaveLength(1);
+    const focusAction = focusSteps[0].action;
+    expect(focusAction?.type).toBe('focus-hunk');
+    if (focusAction?.type !== 'focus-hunk') throw new Error('expected a focus-hunk action');
+    // The unified context above the insertion is not part of the zoom range.
+    expect(focusAction.hunk).toEqual({
+      index: 0,
+      total: 1,
+      oldStart: 3,
+      oldEnd: 3,
+      newStart: 3,
+      newEnd: 7,
+    });
+
+    const inFocusRange = (line: DisplayLine, hunk: FocusHunk) => {
+      const index = Number(line.id.slice(1));
+      return line.id[0] === 'o'
+        ? index >= hunk.oldStart && index < hunk.oldEnd
+        : index >= hunk.newStart && index < hunk.newEnd;
+    };
+    const oldFunctionIds = ['o0', 'o1', 'o2'];
+    let snap = program.initial as CommitSnapshot;
+    let sawEnlargedInsertedLine = false;
+    for (const step of program.steps) {
+      if (!step.action) continue;
+      snap = applyProgramAction(variant, snap, step.action) as CommitSnapshot;
+      if (!snap.focusHunk) continue;
+      for (const id of oldFunctionIds) {
+        const line = snap.lines.find((candidate) => candidate.id === id);
+        if (line) expect(inFocusRange(line, snap.focusHunk), `${id} is unchanged context and must not enlarge`).toBe(false);
+      }
+      const focusedLines = snap.lines.filter((line) => inFocusRange(line, snap.focusHunk!));
+      for (const line of focusedLines) {
+        expect(line.id[0]).toBe('n');
+        expect(Number(line.id.slice(1))).toBeGreaterThanOrEqual(3);
+      }
+      if (focusedLines.length > 0) sawEnlargedInsertedLine = true;
+    }
+    expect(sawEnlargedInsertedLine).toBe(true);
+    expect(snap.focusHunk).toBeNull();
+    expect(normalized(snap)).toEqual(normalized(program.final));
+  });
+
   it('sets a file-switch transition on the new file and clears it before its content starts', () => {
     const program = buildCommitProgram(slide);
     let snap = program.initial as CommitSnapshot;

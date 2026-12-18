@@ -27,10 +27,13 @@ export interface FileEventState {
 }
 
 export interface FocusHunk {
-  /** Zero-based hunk index and total hunk count for the active file. */
+  /** Zero-based unified-hunk index and total unified-hunk count for the active file. */
   index: number;
   total: number;
-  /** Rendered line-id ranges: old ids are o{oldIndex}, new ids are n{newIndex}. */
+  /**
+   * Ranges of the lines actually changed by the current block (never context):
+   * old ids are o{oldIndex}, new ids are n{newIndex}.
+   */
   oldStart: number;
   oldEnd: number;
   newStart: number;
@@ -468,10 +471,12 @@ export function buildCommitProgram(
       for (const h of diff.hunks) hunkLastBlock.set(h.index, h.blockIndexes[h.blockIndexes.length - 1]);
 
       let shift = 0;
-      let activeHunkIndex = -1;
       for (const block of diff.blocks) {
-        if (lensOn && activeHunkIndex !== block.hunkIndex) {
+        if (lensOn) {
           const hunk = diff.hunks[block.hunkIndex];
+          // Zoom only the lines that actually change in this block. Unified
+          // diff context belongs to the hunk's display range, not its edit:
+          // appending a function must never enlarge the unchanged function above.
           steps.push({
             duration: 0,
             action: {
@@ -479,16 +484,15 @@ export function buildCommitProgram(
               hunk: {
                 index: hunk.index,
                 total: diff.hunks.length,
-                oldStart: hunk.oldStart,
-                oldEnd: hunk.oldEnd,
-                newStart: hunk.newStart,
-                newEnd: hunk.newEnd,
+                oldStart: block.oldStart,
+                oldEnd: block.oldStart + block.deleted.length,
+                newStart: block.newStart,
+                newEnd: block.newStart + block.inserted.length,
               },
             },
             label: `聚焦 Hunk ${hunk.index + 1}/${diff.hunks.length}`,
           });
           steps.push({ duration: 340, label: `放大 Hunk ${hunk.index + 1}/${diff.hunks.length}` });
-          activeHunkIndex = block.hunkIndex;
         }
         const at = block.oldStart + shift;
         if (block.deleted.length > 0) {
@@ -533,12 +537,11 @@ export function buildCommitProgram(
         ) {
           addWait(slide.pauseMode);
         }
-        if (isLastInHunk) {
-          if (lensOn) {
-            steps.push({ duration: 0, action: { type: 'clear-focus-hunk' }, label: '还原 Hunk 大小' });
-            steps.push({ duration: 300, label: '缩小 Hunk' });
-          }
-          activeHunkIndex = -1;
+        if (lensOn) {
+          // Every changed block is its own zoom phase: shrink before the next
+          // block's focus step, even when unified diff groups both in a hunk.
+          steps.push({ duration: 0, action: { type: 'clear-focus-hunk' }, label: '还原 Hunk 大小' });
+          steps.push({ duration: 300, label: '缩小 Hunk' });
         }
       }
     }

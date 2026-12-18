@@ -1654,9 +1654,10 @@
   box-shadow: inset 0 0 0 1px rgba(var(--th-delete-rgb), 0.32);
 }
 
-/* Only lines belonging to the active unified hunk grow. Other code keeps the
-   normal 13.5px / 24px metrics. The program inserts a shrink step before the
-   next hunk is focused, so these transitions visibly play in both directions. */
+/* Only lines actually changed by the block being played grow; unified-diff
+   context above/below it keeps the normal 13.5px / 24px metrics. The program
+   inserts a shrink step before the next block is focused, so these transitions
+   visibly play in both directions. */
 .code-line.in-focus-hunk {
   font-size: calc(13.5px * var(--hunk-zoom, 1.2));
   line-height: calc(24px * var(--hunk-zoom, 1.2));

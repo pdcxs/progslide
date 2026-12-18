@@ -97,6 +97,27 @@ export function renderFooterTemplate(template: string, page: number, total: numb
 }
 
 /**
+ * Project-wide top-corner text tokens. {hash}/{shortHash}, {fullHash} and
+ * {repo} are empty on non-commit slides; page tokens work everywhere.
+ */
+export function renderSlideCornerTemplate(
+  template: string,
+  page: number,
+  total: number,
+  tokens: { hash?: string; fullHash?: string; repo?: string } = {},
+): string {
+  const withTokens = template.replace(
+    /\{(hash|shortHash|fullHash|repo)\}/g,
+    (_match, token: 'hash' | 'shortHash' | 'fullHash' | 'repo') => {
+      if (token === 'fullHash') return tokens.fullHash ?? '';
+      if (token === 'repo') return tokens.repo ?? '';
+      return tokens.hash ?? '';
+    },
+  );
+  return renderFooterTemplate(withTokens, page, total);
+}
+
+/**
  * Custom top-right commit corner text. {hash}/{shortHash} expand to the short
  * hash, {fullHash} to the full hash, and page tokens work as in the footer.
  */
@@ -107,9 +128,5 @@ export function renderCommitCornerTemplate(
   page: number,
   total: number,
 ): string {
-  const withHash = template.replace(
-    /\{(hash|shortHash|fullHash)\}/g,
-    (_match, token: 'hash' | 'shortHash' | 'fullHash') => (token === 'fullHash' ? fullHash : hash),
-  );
-  return renderFooterTemplate(withHash, page, total);
+  return renderSlideCornerTemplate(template, page, total, { hash, fullHash });
 }

@@ -65,8 +65,8 @@ import { languageLabel } from '../shared/languages';
 import { ancestorDirectories, buildFileTree, parseGeneratedPaths, type TreeNode } from '../shared/tree';
 import { MarkdownView } from '../shared/markdown';
 import { splitLines } from '../shared/diff';
-import { projectFontCssVars } from '../shared/fonts';
-import { renderCommitCornerTemplate, renderFooterTemplate } from '../shared/footerHtml';
+import { DEFAULT_CODE_FONT_STACK, DEFAULT_UI_FONT_STACK, projectFontCssVars } from '../shared/fonts';
+import { renderCommitCornerTemplate, renderFooterTemplate, renderSlideCornerTemplate } from '../shared/footerHtml';
 import { useReflowMotion } from '../shared/reflowMotion';
 import { resolveCommitCornerDisplay } from '../shared/types';
 
@@ -93,6 +93,10 @@ export interface SlideRendererProps {
   fontSizes?: ProjectFontSizes;
   /** Custom text in the lower-left slide footer; empty hides the brand label. */
   footerText?: string;
+  /** Project-wide top-left corner text (all slide kinds, including Canvas). */
+  topLeftText?: string;
+  /** Project-wide top-right corner text; supports hash/page tokens and safe HTML. */
+  topRightText?: string;
   /** Whether the lower-right page number is shown. */
   showPageNumber?: boolean;
   /** Page-number template supporting {page}/{total} with optional zero padding. */
@@ -130,10 +134,22 @@ export function SlideRenderer({
   fonts,
   fontSizes,
   footerText = DEFAULT_FOOTER_TEXT,
+  topLeftText,
+  topRightText,
   showPageNumber = true,
   pageNumberFormat = DEFAULT_PAGE_NUMBER_FORMAT,
   playbackSpeed = 1,
 }: SlideRendererProps) {
+  const cornerPage = meta.index + 1;
+  const cornerTokens =
+    slide.kind === 'commit'
+      ? { hash: slide.commit.shortHash, fullHash: slide.commit.hash, repo: slide.commit.repoName }
+      : {};
+  const topLeftHtml = topLeftText ? renderSlideCornerTemplate(topLeftText, cornerPage, meta.total, cornerTokens) : '';
+  const topRightHtml = topRightText
+    ? renderSlideCornerTemplate(topRightText, cornerPage, meta.total, cornerTokens)
+    : '';
+  const hasTopCorner = topLeftHtml.length > 0 || topRightHtml.length > 0;
   let body: ReactNode;
   switch (slide.kind) {
     case 'commit':
@@ -147,6 +163,8 @@ export function SlideRenderer({
           onSelectContextFile={onSelectContextFile}
           defaults={defaults}
           playbackSpeed={playbackSpeed}
+          hideTopLeft={topLeftHtml.length > 0}
+          hideTopRight={topRightHtml.length > 0}
         />
       );
       break;
@@ -157,26 +175,45 @@ export function SlideRenderer({
       body = <TextView slide={slide} snapshot={snapshot.kind === 'text' ? (snapshot as TextSnapshot) : undefined} />;
       break;
     case 'canvas':
-      body = <CanvasView slide={slide} />;
+      body = (
+        <CanvasView
+          slide={slide}
+          theme={theme}
+          appearance={appearance}
+          fonts={fonts}
+          fontSizes={fontSizes}
+          hasGlobalTop={hasTopCorner}
+        />
+      );
       break;
   }
   return (
     <div
-      className={`ps-slide ps-kind-${slide.kind} ${kindClassForAnimation(slide, animateIn)}`}
+      className={`ps-slide ps-kind-${slide.kind} ${hasTopCorner ? 'has-corner-top' : ''} ${kindClassForAnimation(slide, animateIn)}`}
       data-slide-id={slide.id}
       data-theme={theme}
       data-appearance={appearance}
       style={{ ...themeCssVars(theme, appearance), ...projectFontCssVars(fonts, fontSizes) } as CSSProperties}
     >
       {body}
-      {slide.kind !== 'canvas' && (
-        <SlideFooter
-          meta={meta}
-          footerText={footerText}
-          showPageNumber={showPageNumber}
-          pageNumberFormat={pageNumberFormat}
+      {topLeftHtml.length > 0 && (
+        <div
+          className="ps-corner ps-corner-top-left"
+          dangerouslySetInnerHTML={{ __html: topLeftHtml }}
         />
       )}
+      {topRightHtml.length > 0 && (
+        <div
+          className="ps-corner ps-corner-top-right"
+          dangerouslySetInnerHTML={{ __html: topRightHtml }}
+        />
+      )}
+      <SlideFooter
+        meta={meta}
+        footerText={footerText}
+        showPageNumber={showPageNumber}
+        pageNumberFormat={pageNumberFormat}
+      />
     </div>
   );
 }
@@ -252,6 +289,8 @@ function CommitView({
   onSelectContextFile,
   defaults,
   playbackSpeed,
+  hideTopLeft,
+  hideTopRight,
 }: {
   slide: CommitSlide;
   snapshot: CommitSnapshot;
@@ -261,6 +300,8 @@ function CommitView({
   onSelectContextFile?: (path: string) => void;
   defaults: AnimationDefaults;
   playbackSpeed: number;
+  hideTopLeft?: boolean;
+  hideTopRight?: boolean;
 }) {
   const files = useMemo(() => includedFiles(slide), [slide]);
   const extraFiles = useMemo<ExtraViewFile[]>(() => {
@@ -619,31 +660,35 @@ function CommitView({
   return (
     <div className="commit-view">
       <div className="commit-topline">
-        <div className="commit-crumb">
-          <span className="ps-mini-mark">{'</>'}</span>
-          <span className="commit-repo">{slide.commit.repoName || 'repository'}</span>
-          <span className="crumb-sep">/</span>
-          <span className="commit-kind">COMMIT</span>
-        </div>
-        <div className={`commit-top-right ${cornerDisplay.mode === 'none' ? 'is-empty' : ''}`}>
-          {cornerDisplay.mode === 'none' ? null : cornerDisplay.mode === 'hash' ? (
-            <span className="commit-hash">#{slide.commit.shortHash}</span>
-          ) : cornerDisplay.mode === 'custom' ? (
-            cornerHtml ? (
-              <span
-                className="commit-corner-custom"
-                dangerouslySetInnerHTML={{ __html: cornerHtml }}
-              />
-            ) : null
-          ) : (
-            <>
-              {metaDisplay.showHash && <span className="commit-hash">#{slide.commit.shortHash}</span>}
-              <span className="commit-counter">
-                {pad2(cornerPage)} / {pad2(meta.total)}
-              </span>
-            </>
-          )}
-        </div>
+        {!hideTopLeft && (
+          <div className="commit-crumb">
+            <span className="ps-mini-mark">{'</>'}</span>
+            <span className="commit-repo">{slide.commit.repoName || 'repository'}</span>
+            <span className="crumb-sep">/</span>
+            <span className="commit-kind">COMMIT</span>
+          </div>
+        )}
+        {!hideTopRight && (
+          <div className={`commit-top-right ${cornerDisplay.mode === 'none' ? 'is-empty' : ''}`}>
+            {cornerDisplay.mode === 'none' ? null : cornerDisplay.mode === 'hash' ? (
+              <span className="commit-hash">#{slide.commit.shortHash}</span>
+            ) : cornerDisplay.mode === 'custom' ? (
+              cornerHtml ? (
+                <span
+                  className="commit-corner-custom"
+                  dangerouslySetInnerHTML={{ __html: cornerHtml }}
+                />
+              ) : null
+            ) : (
+              <>
+                {metaDisplay.showHash && <span className="commit-hash">#{slide.commit.shortHash}</span>}
+                <span className="commit-counter">
+                  {pad2(cornerPage)} / {pad2(meta.total)}
+                </span>
+              </>
+            )}
+          </div>
+        )}
       </div>
 
       <header className="commit-header">
@@ -1382,16 +1427,39 @@ function TextView({ slide, snapshot }: { slide: TextSlide; snapshot?: TextSnapsh
 // Canvas slide
 // ---------------------------------------------------------------------------
 
-export function buildCanvasDocument(html: string): string {
+function canvasThemeCss(
+  theme: ThemeFamilyId,
+  appearance: Appearance,
+  fonts: ProjectFonts | undefined,
+  fontSizes: ProjectFontSizes | undefined,
+): string {
+  const vars = { ...themeCssVars(theme, appearance), ...projectFontCssVars(fonts, fontSizes) };
+  if (!vars['--font-ui']) vars['--font-ui'] = DEFAULT_UI_FONT_STACK;
+  if (!vars['--font-mono']) vars['--font-mono'] = DEFAULT_CODE_FONT_STACK;
+  return [
+    `:root{${Object.entries(vars).map(([key, value]) => `${key}:${value};`).join('')}color-scheme:${appearance};}`,
+    'html,body{margin:0;padding:0;width:100%;height:100%;background:var(--th-bg);color:var(--th-text);font-family:var(--font-ui);}',
+    '*,*::before,*::after{box-sizing:border-box;}',
+    'body{overflow:hidden;}',
+  ].join('\n');
+}
+
+export function buildCanvasDocument(html: string, themeCss = ''): string {
   const trimmed = html.trim();
-  if (/^<!doctype\s+html/i.test(trimmed) || /^<html[\s>]/i.test(trimmed)) return trimmed;
+  const themeStyle = themeCss ? `<style data-progslide-theme>\n${themeCss}\n</style>` : '';
+  if (/^<!doctype\s+html/i.test(trimmed) || /^<html[\s>]/i.test(trimmed)) {
+    if (!themeStyle) return trimmed;
+    if (/<head[^>]*>/i.test(trimmed)) return trimmed.replace(/<head[^>]*>/i, (match) => `${match}\n${themeStyle}`);
+    if (/<html[^>]*>/i.test(trimmed)) return trimmed.replace(/<html[^>]*>/i, (match) => `${match}\n<head>${themeStyle}</head>`);
+    return `${themeStyle}\n${trimmed}`;
+  }
   return [
     '<!doctype html>',
     '<html lang="zh-CN">',
     '<head>',
     '<meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
-    '<style>html,body{margin:0;padding:0;width:100%;height:100%;}body{overflow:hidden;}</style>',
+    themeStyle,
     '</head>',
     '<body>',
     html,
@@ -1400,12 +1468,29 @@ export function buildCanvasDocument(html: string): string {
   ].join('\n');
 }
 
-function CanvasView({ slide }: { slide: CanvasSlide }) {
-  const doc = useMemo(() => buildCanvasDocument(slide.html), [slide.html]);
+function CanvasView({
+  slide,
+  theme,
+  appearance,
+  fonts,
+  fontSizes,
+  hasGlobalTop,
+}: {
+  slide: CanvasSlide;
+  theme: ThemeFamilyId;
+  appearance: Appearance;
+  fonts?: ProjectFonts;
+  fontSizes?: ProjectFontSizes;
+  hasGlobalTop: boolean;
+}) {
+  const doc = useMemo(
+    () => buildCanvasDocument(slide.html, canvasThemeCss(theme, appearance, fonts, fontSizes)),
+    [slide.html, theme, appearance, fonts, fontSizes],
+  );
   const hasTitle = slide.title.trim().length > 0;
   const style: CSSProperties = {};
   return (
-    <div className={`canvas-view ${hasTitle ? 'has-title' : ''}`} style={style}>
+    <div className={`canvas-view ${hasTitle ? 'has-title' : ''} ${hasGlobalTop ? 'has-global-top' : ''}`} style={style}>
       {hasTitle && (
         <div className="canvas-heading">
           <span className="canvas-kicker">CANVAS COMPONENT</span>

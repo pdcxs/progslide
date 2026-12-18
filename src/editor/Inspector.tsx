@@ -121,6 +121,10 @@ export interface InspectorProps {
   onFontSizesChange: (patch: Partial<ProjectFontSizes>) => void;
   footerText?: string;
   onFooterTextChange: (footerText: string | undefined) => void;
+  topLeftText?: string;
+  onTopLeftTextChange: (text: string | undefined) => void;
+  topRightText?: string;
+  onTopRightTextChange: (text: string | undefined) => void;
   showPageNumber?: boolean;
   onShowPageNumberChange: (show: boolean) => void;
   pageNumberFormat?: string;
@@ -151,6 +155,10 @@ export function Inspector({
   onFontSizesChange,
   footerText,
   onFooterTextChange,
+  topLeftText,
+  onTopLeftTextChange,
+  topRightText,
+  onTopRightTextChange,
   showPageNumber,
   onShowPageNumberChange,
   pageNumberFormat,
@@ -217,6 +225,10 @@ export function Inspector({
         <FooterBrandControls
           footerText={footerText}
           onFooterTextChange={onFooterTextChange}
+          topLeftText={topLeftText}
+          onTopLeftTextChange={onTopLeftTextChange}
+          topRightText={topRightText}
+          onTopRightTextChange={onTopRightTextChange}
           showPageNumber={showPageNumber}
           onShowPageNumberChange={onShowPageNumberChange}
           pageNumberFormat={pageNumberFormat}
@@ -444,6 +456,10 @@ function FontControls({
 function FooterBrandControls({
   footerText,
   onFooterTextChange,
+  topLeftText,
+  onTopLeftTextChange,
+  topRightText,
+  onTopRightTextChange,
   showPageNumber,
   onShowPageNumberChange,
   pageNumberFormat,
@@ -451,6 +467,10 @@ function FooterBrandControls({
 }: {
   footerText?: string;
   onFooterTextChange: (footerText: string | undefined) => void;
+  topLeftText?: string;
+  onTopLeftTextChange: (text: string | undefined) => void;
+  topRightText?: string;
+  onTopRightTextChange: (text: string | undefined) => void;
   showPageNumber?: boolean;
   onShowPageNumberChange: (show: boolean) => void;
   pageNumberFormat?: string;
@@ -461,6 +481,8 @@ function FooterBrandControls({
   const showNumber = showPageNumber !== false;
   const customized =
     (footerText !== undefined && footerText !== DEFAULT_FOOTER_TEXT) ||
+    topLeftText !== undefined ||
+    topRightText !== undefined ||
     !showNumber ||
     formatValue !== DEFAULT_PAGE_NUMBER_FORMAT;
   const presets = [
@@ -471,15 +493,17 @@ function FooterBrandControls({
     { label: '01 — 07', value: '{page:2} — {total:2}' },
   ];
   return (
-    <section className="panel-section footer-brand-panel" aria-label="幻灯片页脚文字">
+    <section className="panel-section footer-brand-panel" aria-label="全局四角信息">
       <div className="section-title-row">
-        <div className="section-title">幻灯片页脚</div>
+        <div className="section-title">全局四角信息</div>
         <button
           type="button"
           className="fonts-reset-btn"
           disabled={!customized}
           onClick={() => {
             onFooterTextChange(undefined);
+            onTopLeftTextChange(undefined);
+            onTopRightTextChange(undefined);
             onShowPageNumberChange(true);
             onPageNumberFormatChange(undefined);
           }}
@@ -488,8 +512,37 @@ function FooterBrandControls({
         </button>
       </div>
       <p className="field-help">
-        项目级设置：左下角文字与右下角页码都会同步到编辑器、放映、总览和离线导出；Canvas 页面保持全幅设计，不显示幻灯片页脚。
+        项目级四角设置会同步到编辑器、放映、总览和离线导出，并显示在 Canvas 幻灯片的四个角上。留空的角不显示；提交页的默认左上（仓库 / COMMIT）和右上（哈希 / 页码）只在该角留空时保留，填写全局内容后会替换它们。
       </p>
+      <Field
+        label="左上角文字"
+        hint={'显示在每页左上角（包括 Canvas）。留空时：提交页保留默认仓库 / COMMIT 标识，其他页不显示。支持 {page}/{total}/{hash}/{repo} 和安全内联 HTML。'}
+      >
+        <input
+          className="ps-input ps-mono"
+          value={topLeftText ?? ''}
+          onChange={(e) => onTopLeftTextChange(e.target.value)}
+          placeholder="留空（提交页使用默认标识）"
+          aria-label="左上角文字"
+          maxLength={500}
+          spellCheck={false}
+        />
+      </Field>
+      <Field
+        label="右上角文字"
+        hint={'显示在每页右上角（包括 Canvas）。留空时：提交页保留各自的右上角设置（默认哈希 + 页码），其他页不显示。支持 {hash}/{fullHash}/{repo}/{page}/{total} 和安全内联 HTML。'}
+      >
+        <input
+          className="ps-input ps-mono"
+          value={topRightText ?? ''}
+          onChange={(e) => onTopRightTextChange(e.target.value)}
+          placeholder="留空（提交页使用各自设置）"
+          aria-label="右上角文字"
+          maxLength={500}
+          spellCheck={false}
+        />
+      </Field>
+      <div className="footer-corner-divider" />
       <Field
         label="左下角文字"
         hint="普通文字或安全内联 HTML；支持 {page}/{total} 页码变量。默认的 {PROGSLIDE 保留原强调色，自定义内容按输入原样显示。"
@@ -1484,7 +1537,7 @@ function CanvasFields({ slide, onChange }: { slide: CanvasSlide; onChange: (next
         </Field>
         <Field
           label="HTML / CSS / JavaScript"
-          hint="代码在 sandbox 隔离的 iframe 中运行，可以访问 Canvas、DOM、requestAnimationFrame 等浏览器能力，但不能读取编辑器或项目数据。"
+          hint="代码在 sandbox 隔离的 iframe 中运行，可以访问 Canvas、DOM、requestAnimationFrame 等浏览器能力，但不能读取编辑器或项目数据。未显式写死背景和文字颜色时会自动采用项目主题与字体。"
         >
           <textarea
             className="ps-textarea canvas-code-input"
@@ -1495,6 +1548,9 @@ function CanvasFields({ slide, onChange }: { slide: CanvasSlide; onChange: (next
             aria-label="Canvas 组件的 HTML 代码"
           />
         </Field>
+        <p className="field-help footer-html-help">
+          可用主题变量：--th-bg、--th-surface、--th-surface-2、--th-text、--th-text-soft、--th-text-muted、--th-text-faint、--th-accent、--th-accent2、--th-accent-rgb、--th-accent2-rgb、--th-border-rgb、--th-overlay-rgb、--font-ui、--font-mono、--ui-scale。例如 style=&quot;background:var(--th-bg);color:var(--th-text)&quot;；显式 CSS 仍优先于默认主题。
+        </p>
       </section>
       <section className="panel-section">
         <div className="section-title">入场动画</div>

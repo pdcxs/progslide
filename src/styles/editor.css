@@ -4318,6 +4318,12 @@
   word-break: break-word;
 }
 
+.footer-corner-divider {
+  height: 1px;
+  margin: 12px 0;
+  background: rgba(171, 202, 190, 0.1);
+}
+
 .footer-page-number-presets {
   display: flex;
   flex-wrap: wrap;

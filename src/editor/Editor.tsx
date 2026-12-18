@@ -380,6 +380,16 @@ export function Editor({
     [changeProject],
   );
 
+  const updateTopLeftText = useCallback(
+    (topLeftText: string | undefined) => changeProject((p) => ({ ...p, topLeftText })),
+    [changeProject],
+  );
+
+  const updateTopRightText = useCallback(
+    (topRightText: string | undefined) => changeProject((p) => ({ ...p, topRightText })),
+    [changeProject],
+  );
+
   const updateShowPageNumber = useCallback(
     (showPageNumber: boolean) => changeProject((p) => ({ ...p, showPageNumber })),
     [changeProject],
@@ -729,6 +739,10 @@ export function Editor({
               onFontSizesChange={updateFontSizes}
               footerText={project.footerText}
               onFooterTextChange={updateFooterText}
+              topLeftText={project.topLeftText}
+              onTopLeftTextChange={updateTopLeftText}
+              topRightText={project.topRightText}
+              onTopRightTextChange={updateTopRightText}
               showPageNumber={project.showPageNumber}
               onShowPageNumberChange={updateShowPageNumber}
               pageNumberFormat={project.pageNumberFormat}

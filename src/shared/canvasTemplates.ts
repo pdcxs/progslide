@@ -6,19 +6,18 @@ export interface CanvasTemplate {
 }
 
 const COMMIT_GRAPH = `<style>
-  :root { color-scheme: dark; }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #071018; color: #edf4ef; font-family: "Manrope", "Segoe UI", sans-serif; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--th-bg, #071018); color: var(--th-text, #edf4ef); font-family: var(--font-ui, "Manrope", "Segoe UI", sans-serif); }
   .scene { position: relative; width: 100%; height: 100%; overflow: hidden;
-    background: radial-gradient(900px 520px at 84% 12%, rgba(105,219,232,.16), transparent 66%),
-      radial-gradient(900px 560px at 8% 96%, rgba(197,243,106,.10), transparent 66%), #071018; }
+    background: radial-gradient(900px 520px at 84% 12%, rgba(var(--th-accent2-rgb, 105, 219, 232), .16), transparent 66%),
+      radial-gradient(900px 560px at 8% 96%, rgba(var(--th-accent-rgb, 197, 243, 106), .10), transparent 66%), var(--th-bg, #071018); }
   canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-  .eyebrow { position: absolute; left: 5.6%; top: 8.4%; font: 600 12px/1 "JetBrains Mono", monospace; letter-spacing: .2em; color: #c5f36a; opacity: .88; }
-  .title { position: absolute; left: 5.4%; top: 12.8%; margin: 0; font-size: clamp(30px, 5vw, 70px); font-weight: 680; letter-spacing: -.045em; line-height: 1; }
-  .title em { font-style: normal; color: #c5f36a; }
-  .caption { position: absolute; left: 5.6%; bottom: 6.5%; display: flex; align-items: center; gap: 12px; color: #94a8a5; font-size: clamp(12px, 1.45vw, 19px); letter-spacing: .01em; }
-  .caption::before { content: ""; width: 28px; height: 1px; background: #c5f36a; }
-  .badge { position: absolute; right: 5.6%; bottom: 6.7%; color: #6e8280; font: 500 clamp(10px, .95vw, 13px) "JetBrains Mono", monospace; letter-spacing: .08em; }
+  .eyebrow { position: absolute; left: 5.6%; top: 8.4%; font: 600 12px/1 var(--font-mono, "JetBrains Mono", monospace); letter-spacing: .2em; color: var(--th-accent, #c5f36a); opacity: .88; }
+  .title { position: absolute; left: 5.4%; top: 12.8%; margin: 0; color: var(--th-text, #edf4ef); font-size: clamp(30px, 5vw, 70px); font-weight: 680; letter-spacing: -.045em; line-height: 1; }
+  .title em { font-style: normal; color: var(--th-accent, #c5f36a); }
+  .caption { position: absolute; left: 5.6%; bottom: 6.5%; display: flex; align-items: center; gap: 12px; color: var(--th-text-muted, #94a8a5); font-size: clamp(12px, 1.45vw, 19px); letter-spacing: .01em; }
+  .caption::before { content: ""; width: 28px; height: 1px; background: var(--th-accent, #c5f36a); }
+  .badge { position: absolute; right: 5.6%; bottom: 6.7%; color: var(--th-text-faint, #6e8280); font: 500 clamp(10px, .95vw, 13px) var(--font-mono, "JetBrains Mono", monospace); letter-spacing: .08em; }
 </style>
 <div class="scene">
   <canvas id="graph" aria-label="An animated git commit graph"></canvas>
@@ -31,7 +30,11 @@ const COMMIT_GRAPH = `<style>
 (() => {
   const canvas = document.getElementById('graph');
   const ctx = canvas.getContext('2d');
-  const FONT = '"JetBrains Mono", "Cascadia Code", Consolas, monospace';
+  const rootStyle = getComputedStyle(document.documentElement);
+  const readVar = (name, fallback) => rootStyle.getPropertyValue(name).trim() || fallback;
+  const palette = { bg: readVar('--th-bg', '#071018'), text: readVar('--th-text', '#edf4ef'), surface: readVar('--th-surface', '#10202a'), faint: readVar('--th-text-faint', '#6e8280'), accent: readVar('--th-accent', '#c5f36a'), accent2: readVar('--th-accent2', '#69dbe8'), accentRgb: readVar('--th-accent-rgb', '197,243,106'), accent2Rgb: readVar('--th-accent2-rgb', '105,219,232'), overlayRgb: readVar('--th-overlay-rgb', '184,214,205') };
+  const rgba = (rgb, alpha) => 'rgba(' + rgb + ',' + alpha + ')';
+  const FONT = rootStyle.getPropertyValue('--font-mono').trim() || '"JetBrains Mono", "Cascadia Code", Consolas, monospace';
   const order = ['m0', 'm1', 'm2', 'm3', 'b1', 'b2', 'm4', 'm5', 'm6', 'm7'];
   const nodes = {
     m0: { x: .12, y: .57, label: 'c0ffee', tag: 'init', color: 'lime' },
@@ -46,8 +49,8 @@ const COMMIT_GRAPH = `<style>
     m7: { x: .965, y: .57, label: 'v1.0', tag: 'release', color: 'lime' }
   };
   const colors = {
-    lime: { line: 'rgba(197,243,106,.62)', node: '#c5f36a', glow: 'rgba(197,243,106,.18)', text: '#dff7b6' },
-    cyan: { line: 'rgba(105,219,232,.62)', node: '#69dbe8', glow: 'rgba(105,219,232,.18)', text: '#c4f4fa' }
+    lime: { line: rgba(palette.accentRgb, '.62'), node: palette.accent, glow: rgba(palette.accentRgb, '.18'), text: palette.accent },
+    cyan: { line: rgba(palette.accent2Rgb, '.62'), node: palette.accent2, glow: rgba(palette.accent2Rgb, '.18'), text: palette.accent2 }
   };
   const edges = [
     ['m0', 'm1'], ['m1', 'm2'], ['m2', 'm3'], ['m3', 'b1'], ['b1', 'b2'], ['b2', 'm4'],
@@ -70,7 +73,7 @@ const COMMIT_GRAPH = `<style>
   function pos(key) { const n = nodes[key]; return { x: n.x * w, y: n.y * h }; }
   function drawGrid(t) {
     const gap = Math.max(28, Math.min(44, w / 30));
-    ctx.fillStyle = 'rgba(184,214,205,.085)';
+    ctx.fillStyle = rgba(palette.overlayRgb, '.085');
     for (let x = gap; x < w; x += gap) {
       for (let y = gap; y < h; y += gap) {
         const tw = .55 + .45 * Math.sin((x + y) * .013 + t * .7);
@@ -128,13 +131,13 @@ const COMMIT_GRAPH = `<style>
     }
     ctx.globalAlpha = fade;
     const halo = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r * 4.2);
-    halo.addColorStop(0, c.glow); halo.addColorStop(1, 'rgba(0,0,0,0)');
+    halo.addColorStop(0, c.glow); halo.addColorStop(1, rgba(palette.overlayRgb, '0'));
     ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(p.x, p.y, r * 4.2, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#0a161c';
+    ctx.fillStyle = palette.surface;
     ctx.strokeStyle = c.node;
     ctx.lineWidth = Math.max(1.8, w * .002);
     ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = n.tag === 'release' || key === 'm4' ? c.node : '#eaf3ee';
+    ctx.fillStyle = n.tag === 'release' || key === 'm4' ? c.node : palette.text;
     ctx.beginPath(); ctx.arc(p.x, p.y, r * .34, 0, Math.PI * 2); ctx.fill();
     ctx.textAlign = 'center';
     const fs = Math.max(10, Math.min(15, w * .0097));
@@ -143,7 +146,7 @@ const COMMIT_GRAPH = `<style>
     ctx.globalAlpha = fade * .95;
     ctx.fillText(n.label, p.x, p.y + r + fs * 1.8);
     ctx.font = '500 ' + (fs * .76) + 'px ' + FONT;
-    ctx.fillStyle = '#7c918e';
+    ctx.fillStyle = palette.faint;
     ctx.fillText(n.tag, p.x, p.y - r - fs * .8);
     ctx.restore();
   }
@@ -173,23 +176,22 @@ const COMMIT_GRAPH = `<style>
 </script>`;
 
 const POINTER_ARROW = `<style>
-  :root { color-scheme: dark; }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #071018; color: #edf4ef; font-family: "Manrope", "Segoe UI", sans-serif; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--th-bg, #071018); color: var(--th-text, #edf4ef); font-family: var(--font-ui, "Manrope", "Segoe UI", sans-serif); }
   .scene { position: relative; width: 100%; height: 100%; overflow: hidden;
-    background: radial-gradient(860px 520px at 80% 16%, rgba(105,219,232,.15), transparent 68%),
-      radial-gradient(760px 520px at 12% 94%, rgba(197,243,106,.11), transparent 68%), #071018; }
+    background: radial-gradient(860px 520px at 80% 16%, rgba(var(--th-accent2-rgb, 105, 219, 232), .15), transparent 68%),
+      radial-gradient(760px 520px at 12% 94%, rgba(var(--th-accent-rgb, 197, 243, 106), .11), transparent 68%), var(--th-bg, #071018); }
   canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; outline: none; }
   .copy { position: absolute; inset: 0; pointer-events: none; }
-  .eyebrow { position: absolute; left: 5.6%; top: 8.4%; font: 600 12px/1 "JetBrains Mono", Consolas, monospace; letter-spacing: .2em; color: #c5f36a; opacity: .9; }
-  h2 { position: absolute; left: 5.4%; top: 12.6%; margin: 0; max-width: 82%; font-size: clamp(28px, 4.6vw, 64px); font-weight: 680; letter-spacing: -.045em; line-height: 1.05; }
-  h2 em { font-style: normal; color: #c5f36a; }
-  .sub { position: absolute; left: 5.6%; top: 31%; margin: 0; color: #a5bbb4; font-size: clamp(12px, 1.45vw, 19px); }
-  .hints { position: absolute; left: 5.6%; bottom: 6%; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 17px; color: #92a9a1; font-size: clamp(11px, 1.08vw, 15px); }
-  kbd { display: inline-block; padding: 4px 7px; border: 1px solid rgba(197,243,106,.28); border-radius: 6px; background: rgba(7,18,24,.7); color: #dff7b6; font: 600 10px/1 "JetBrains Mono", Consolas, monospace; }
-  .status { position: absolute; right: 5.6%; bottom: 6%; display: flex; align-items: center; gap: 9px; color: #7c938d; font: 500 clamp(10px, .95vw, 13px) "JetBrains Mono", Consolas, monospace; letter-spacing: .06em; }
-  .status b { color: #69dbe8; font-size: 1.3em; }
-  .pulse-dot { width: 8px; height: 8px; border-radius: 50%; background: #c5f36a; box-shadow: 0 0 12px rgba(197,243,106,.65); }
+  .eyebrow { position: absolute; left: 5.6%; top: 8.4%; font: 600 12px/1 var(--font-mono, "JetBrains Mono", Consolas, monospace); letter-spacing: .2em; color: var(--th-accent, #c5f36a); opacity: .9; }
+  h2 { position: absolute; left: 5.4%; top: 12.6%; margin: 0; max-width: 82%; color: var(--th-text, #edf4ef); font-size: clamp(28px, 4.6vw, 64px); font-weight: 680; letter-spacing: -.045em; line-height: 1.05; }
+  h2 em { font-style: normal; color: var(--th-accent, #c5f36a); }
+  .sub { position: absolute; left: 5.6%; top: 31%; margin: 0; color: var(--th-text-soft, #a5bbb4); font-size: clamp(12px, 1.45vw, 19px); }
+  .hints { position: absolute; left: 5.6%; bottom: 6%; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 17px; color: var(--th-text-muted, #92a9a1); font-size: clamp(11px, 1.08vw, 15px); }
+  kbd { display: inline-block; padding: 4px 7px; border: 1px solid rgba(var(--th-accent-rgb, 197, 243, 106), .28); border-radius: 6px; background: var(--th-bg, #071018); color: var(--th-accent, #c5f36a); font: 600 10px/1 var(--font-mono, "JetBrains Mono", Consolas, monospace); }
+  .status { position: absolute; right: 5.6%; bottom: 6%; display: flex; align-items: center; gap: 9px; color: var(--th-text-muted, #7c938d); font: 500 clamp(10px, .95vw, 13px) var(--font-mono, "JetBrains Mono", Consolas, monospace); letter-spacing: .06em; }
+  .status b { color: var(--th-accent2, #69dbe8); font-size: 1.3em; }
+  .pulse-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--th-accent, #c5f36a); box-shadow: 0 0 12px rgba(var(--th-accent-rgb, 197, 243, 106), .65); }
 </style>
 <div class="scene">
   <canvas id="graph" tabindex="0" aria-label="Pointer-following interactive canvas: move the mouse, click or use the arrow keys"></canvas>
@@ -213,7 +215,11 @@ const POINTER_ARROW = `<style>
   const ctx = canvas.getContext('2d');
   const countEl = document.getElementById('commitCount');
   const modeEl = document.getElementById('mode');
-  const MONO = '"JetBrains Mono", Consolas, monospace';
+  const rootStyle = getComputedStyle(document.documentElement);
+  const readVar = (name, fallback) => rootStyle.getPropertyValue(name).trim() || fallback;
+  const palette = { text: readVar('--th-text', '#edf4ef'), surface: readVar('--th-surface', '#10202a'), faint: readVar('--th-text-faint', '#7c938d'), accent: readVar('--th-accent', '#c5f36a'), accent2: readVar('--th-accent2', '#69dbe8'), accentRgb: readVar('--th-accent-rgb', '197,243,106'), overlayRgb: readVar('--th-overlay-rgb', '184,214,205') };
+  const rgba = (rgb, alpha) => 'rgba(' + rgb + ',' + alpha + ')';
+  const MONO = rootStyle.getPropertyValue('--font-mono').trim() || '"JetBrains Mono", Consolas, monospace';
   let w = 0, h = 0;
   let target = { x: .64, y: .53 };
   let keyboardTarget = { x: .64, y: .53 };
@@ -291,7 +297,7 @@ const POINTER_ARROW = `<style>
   });
   function drawGrid(t) {
     const gap = Math.max(30, Math.min(48, w / 27));
-    ctx.fillStyle = 'rgba(184,214,205,.12)';
+    ctx.fillStyle = rgba(palette.overlayRgb, '.12');
     for (let x = gap; x < w; x += gap) {
       for (let y = gap; y < h; y += gap) {
         const tw = .55 + .45 * Math.sin((x + y) * .013 + t * .8);
@@ -319,7 +325,7 @@ const POINTER_ARROW = `<style>
     for (let i = 1; i < trail.length; i++) {
       const a = i / trail.length;
       ctx.globalAlpha = a * .26;
-      ctx.strokeStyle = '#69dbe8';
+      ctx.strokeStyle = palette.accent2;
       ctx.lineWidth = Math.max(1, a * 3);
       ctx.beginPath();
       ctx.moveTo(trail[i - 1].x, trail[i - 1].y);
@@ -329,7 +335,7 @@ const POINTER_ARROW = `<style>
     ctx.globalAlpha = 1;
     // dashed sight line
     ctx.setLineDash([4, 10]);
-    ctx.strokeStyle = 'rgba(184,214,205,.22)';
+    ctx.strokeStyle = rgba(palette.overlayRgb, '.22');
     ctx.lineWidth = 1.2;
     ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(px, py); ctx.stroke();
     ctx.setLineDash([]);
@@ -338,9 +344,9 @@ const POINTER_ARROW = `<style>
     const head = Math.max(14, Math.min(24, w * .018));
     ctx.lineWidth = Math.max(3, Math.min(6, w * .0034));
     const grad = ctx.createLinearGradient(sx, sy, px, py);
-    grad.addColorStop(0, '#c5f36a'); grad.addColorStop(1, '#69dbe8');
+    grad.addColorStop(0, palette.accent); grad.addColorStop(1, palette.accent2);
     ctx.strokeStyle = grad;
-    ctx.shadowColor = 'rgba(197,243,106,.45)';
+    ctx.shadowColor = rgba(palette.accentRgb, '.45');
     ctx.shadowBlur = 16;
     ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(px, py); ctx.stroke();
     ctx.beginPath();
@@ -351,12 +357,12 @@ const POINTER_ARROW = `<style>
     ctx.stroke();
     ctx.shadowBlur = 0;
     // source hub
-    ctx.fillStyle = '#0a161c'; ctx.strokeStyle = '#c5f36a'; ctx.lineWidth = 2;
+    ctx.fillStyle = palette.surface; ctx.strokeStyle = palette.accent; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(sx, sy, 11, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#c5f36a'; ctx.beginPath(); ctx.arc(sx, sy, 3.5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = palette.accent; ctx.beginPath(); ctx.arc(sx, sy, 3.5, 0, Math.PI * 2); ctx.fill();
     // pointer reticle
     const pulse = 15 + 4 * Math.sin(t * 3.2);
-    ctx.strokeStyle = mouseMode ? '#c5f36a' : '#69dbe8';
+    ctx.strokeStyle = mouseMode ? palette.accent : palette.accent2;
     ctx.globalAlpha = .88; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(px, py, pulse, 0, Math.PI * 2); ctx.stroke();
     ctx.beginPath(); ctx.arc(px, py, 3, 0, Math.PI * 2); ctx.fillStyle = ctx.strokeStyle; ctx.fill();
@@ -368,17 +374,17 @@ const POINTER_ARROW = `<style>
       const p = age / 1.6;
       const radius = 16 + p * 74;
       ctx.globalAlpha = (1 - p) * .85;
-      ctx.strokeStyle = '#69dbe8'; ctx.lineWidth = 2;
+      ctx.strokeStyle = palette.accent2; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(ripple.x, ripple.y, radius, 0, Math.PI * 2); ctx.stroke();
       ctx.globalAlpha = (1 - p) * .9;
-      ctx.fillStyle = '#dff7b6';
+      ctx.fillStyle = palette.accent;
       ctx.font = '600 11px ' + MONO;
       ctx.textAlign = 'left';
       ctx.fillText('commit #' + ripple.n, ripple.x + 24, ripple.y - 18 - p * 18);
     }
     ctx.globalAlpha = 1;
     // small telemetry label
-    ctx.fillStyle = 'rgba(126,150,145,.75)';
+    ctx.fillStyle = palette.faint;
     ctx.font = '500 10px ' + MONO;
     ctx.textAlign = 'left';
     ctx.fillText('DRAG YOUR POINTER · ' + Math.round(pointer.x * 100) + '% / ' + Math.round(pointer.y * 100) + '%', 42, h - 34);
@@ -403,10 +409,10 @@ const POINTER_ARROW = `<style>
 </script>`;
 
 const BLANK = `<style>
-  html, body { margin: 0; height: 100%; background: #081017; color: #eaf3ee; font-family: "Manrope", "Segoe UI", sans-serif; }
+  html, body { margin: 0; height: 100%; background: var(--th-bg, #081017); color: var(--th-text, #eaf3ee); font-family: var(--font-ui, "Manrope", "Segoe UI", sans-serif); }
   body { display: grid; place-items: center; }
-  .hint { max-width: 560px; padding: 36px; border: 1px dashed rgba(197,243,106,.36); border-radius: 20px; text-align: center; line-height: 1.7; }
-  code { color: #c5f36a; font-family: "JetBrains Mono", monospace; font-size: .9em; }
+  .hint { max-width: 560px; padding: 36px; border: 1px dashed rgba(var(--th-accent-rgb, 197, 243, 106), .36); border-radius: 20px; text-align: center; line-height: 1.7; }
+  code { color: var(--th-accent, #c5f36a); font-family: var(--font-mono, "JetBrains Mono", monospace); font-size: .9em; }
 </style>
 <div class="hint">
   <div style="font-size: 22px; font-weight: 650; margin-bottom: 8px;">这里是你的 Canvas</div>

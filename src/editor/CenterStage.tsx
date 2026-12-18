@@ -173,6 +173,8 @@ export function CenterStage({
             fonts={project.fonts}
             fontSizes={project.fontSizes}
             footerText={project.footerText}
+            topLeftText={project.topLeftText}
+            topRightText={project.topRightText}
             showPageNumber={project.showPageNumber}
             pageNumberFormat={project.pageNumberFormat}
             playbackSpeed={playback.speed}

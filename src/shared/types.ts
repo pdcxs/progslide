@@ -291,6 +291,10 @@ export interface Project {
   fontSizes?: ProjectFontSizes;
   /** Custom lower-left footer text; missing uses DEFAULT_FOOTER_TEXT, empty hides it. */
   footerText?: string;
+  /** Optional project-wide upper-left corner text (all slide kinds, including Canvas). */
+  topLeftText?: string;
+  /** Optional project-wide upper-right corner text; supports hash/page tokens and safe inline HTML. */
+  topRightText?: string;
   /** Whether the lower-right page number is shown; missing = true. */
   showPageNumber?: boolean;
   /** Page-number template; see formatPageNumber. Missing uses DEFAULT_PAGE_NUMBER_FORMAT. */

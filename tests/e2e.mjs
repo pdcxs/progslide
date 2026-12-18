@@ -396,6 +396,24 @@ try {
   await page.waitForTimeout(180);
   assert.equal(await page.locator('.editor-stage-frame .commit-hash').count(), 1);
   assert.equal((await page.locator('.editor-stage-frame .commit-counter').innerText()).trim(), '04 / 07');
+  // Global top-left/top-right text replaces the built-in commit chrome when
+  // filled, and supports hash/repo/page tokens; clearing restores the defaults.
+  const commitRepoName = await page.locator('.editor-stage-frame .commit-repo').innerText();
+  const globalTopLeftInput = page.getByLabel('左上角文字');
+  const globalTopRightInput = page.getByLabel('右上角文字');
+  await globalTopLeftInput.fill('GLOBAL LEFT · {repo}');
+  await globalTopRightInput.fill('GLOBAL RIGHT · {hash} · {page}/{total}');
+  await page.waitForTimeout(180);
+  assert.equal(await page.locator('.editor-stage-frame .commit-crumb').count(), 0);
+  assert.equal(await page.locator('.editor-stage-frame .commit-top-right').count(), 0);
+  assert.equal((await page.locator('.editor-stage-frame .ps-corner-top-left').innerText()).trim(), `GLOBAL LEFT · ${commitRepoName}`);
+  assert.equal((await page.locator('.editor-stage-frame .ps-corner-top-right').innerText()).trim(), `GLOBAL RIGHT · ${originalHash.slice(1)} · 4/7`);
+  await globalTopLeftInput.fill('');
+  await globalTopRightInput.fill('');
+  await page.waitForTimeout(180);
+  assert.equal(await page.locator('.editor-stage-frame .commit-crumb').count(), 1);
+  assert.equal(await page.locator('.editor-stage-frame .commit-top-right').count(), 1);
+  assert.equal(await page.locator('.editor-stage-frame .ps-corner').count(), 0);
   console.log('✓ commit top-right corner: default, hash only, custom hash/page tokens + HTML styling, empty and hidden');
 
   // Project fonts: custom UI and code families apply to the slide preview; reset restores built-ins.
@@ -539,13 +557,29 @@ try {
   await page.screenshot({ path: path.join(OUT, '02e-custom-footer.png') });
   await items.nth(5).click();
   await page.waitForSelector('.editor-stage-frame .canvas-embed iframe');
-  assert.equal(await page.locator('.editor-stage-frame .ps-footer').count(), 0, 'Canvas slides keep their own full-bleed design');
+  assert.equal(await page.locator('.editor-stage-frame .ps-footer').count(), 1, 'Canvas slides now receive the project footer');
+  assert.equal(await footerBrand.locator('.ps-footer-brand-text').innerText(), '{E2E STORY');
+  assert.equal((await page.locator('.editor-stage-frame .ps-footer-index').innerText()).replace(/\s+/g, ' ').trim(), '06 / 07');
+  const topLeftInput = page.getByLabel('左上角文字');
+  const topRightInput = page.getByLabel('右上角文字');
+  assert.equal(await topLeftInput.inputValue(), '');
+  assert.equal(await topRightInput.inputValue(), '');
+  await topLeftInput.fill('TL · {page}');
+  await topRightInput.fill('TR · {page:2}');
+  await page.waitForTimeout(180);
+  assert.equal((await page.locator('.editor-stage-frame .ps-corner-top-left').innerText()).trim(), 'TL · 6');
+  assert.equal((await page.locator('.editor-stage-frame .ps-corner-top-right').innerText()).trim(), 'TR · 06');
+  await page.screenshot({ path: path.join(OUT, '02h-canvas-four-corners.png') });
   await footerInput.fill('');
   await page.waitForTimeout(160);
   assert.equal(await page.locator('.editor-stage-frame .ps-footer-brand').count(), 0, 'clearing the footer text hides the left label');
+  assert.equal(await page.locator('.editor-stage-frame .ps-footer-index').count(), 1, 'Canvas keeps its right page number after the left text is hidden');
   await page.locator('.footer-brand-panel').getByRole('button', { name: '恢复默认' }).click();
   await page.waitForTimeout(180);
   assert.equal(await footerInput.inputValue(), '{PROGSLIDE');
+  assert.equal(await topLeftInput.inputValue(), '');
+  assert.equal(await topRightInput.inputValue(), '');
+  assert.equal(await page.locator('.editor-stage-frame .ps-corner').count(), 0);
   await items.nth(3).click();
   await page.waitForFunction(() => document.querySelectorAll('.editor-stage-frame .code-line').length === 28);
   assert.equal(await page.locator('.editor-stage-frame .ps-footer-brand-text').innerText(), '{PROGSLIDE');
@@ -1584,6 +1618,50 @@ try {
   assert.equal(await customFrame.locator('canvas#graph').count(), 1);
   assert.equal(await page.locator('.editor-stage-frame .canvas-embed iframe').getAttribute('sandbox'), 'allow-scripts');
   await page.waitForTimeout(650);
+  // Canvas iframes receive the project's theme variables and default body
+  // background/color when the authored Canvas CSS does not override them.
+  const canvasTheme = await page.locator('.editor-stage-frame .ps-slide').evaluate((el) => {
+    const probe = document.createElement('div');
+    probe.style.background = 'var(--th-bg)';
+    probe.style.color = 'var(--th-text)';
+    probe.style.display = 'none';
+    el.appendChild(probe);
+    const probeStyle = getComputedStyle(probe);
+    const value = { bg: probeStyle.backgroundColor, text: probeStyle.color };
+    probe.remove();
+    const slideStyle = getComputedStyle(el);
+    return {
+      ...value,
+      bgVar: slideStyle.getPropertyValue('--th-bg').trim(),
+      accentVar: slideStyle.getPropertyValue('--th-accent').trim(),
+      uiScale: slideStyle.getPropertyValue('--ui-scale').trim(),
+    };
+  });
+  const frameTheme = await customFrame.locator('html').evaluate((el) => ({
+    bgVar: getComputedStyle(el).getPropertyValue('--th-bg').trim(),
+    accentVar: getComputedStyle(el).getPropertyValue('--th-accent').trim(),
+    uiScale: getComputedStyle(el).getPropertyValue('--ui-scale').trim(),
+    bodyBg: getComputedStyle(document.body).backgroundColor,
+    bodyColor: getComputedStyle(document.body).color,
+  }));
+  assert.equal(frameTheme.bgVar, canvasTheme.bgVar, 'Canvas iframe should receive the project --th-bg variable');
+  assert.equal(frameTheme.accentVar, canvasTheme.accentVar, 'Canvas iframe should receive the project accent palette');
+  assert.equal(frameTheme.uiScale, canvasTheme.uiScale);
+  assert.equal(frameTheme.bodyBg, canvasTheme.bg, 'the default template body background should match the project theme background');
+  assert.equal(frameTheme.bodyColor, canvasTheme.text, 'the default template body color should match the project theme text');
+  const canvasCode = page.getByLabel('Canvas 组件的 HTML 代码');
+  const originalCanvasHtml = await canvasCode.inputValue();
+  await canvasCode.fill('<div id="plain-theme">Theme default</div>');
+  await customFrame.locator('#plain-theme').waitFor({ timeout: 5000 });
+  const plainTheme = await customFrame.locator('body').evaluate((el) => ({
+    bg: getComputedStyle(el).backgroundColor,
+    color: getComputedStyle(el).color,
+  }));
+  assert.equal(plainTheme.bg, canvasTheme.bg, 'Canvas HTML without background styles should inherit the project theme background');
+  assert.equal(plainTheme.color, canvasTheme.text, 'Canvas HTML without color styles should inherit the project theme text color');
+  await canvasCode.fill(originalCanvasHtml);
+  await customFrame.locator('canvas#graph').waitFor({ timeout: 8000 });
+  await page.waitForTimeout(450);
   await page.screenshot({ path: path.join(OUT, '09-editor-custom-canvas.png') });
   assert.equal(await page.locator('.story-item').count(), 5);
 

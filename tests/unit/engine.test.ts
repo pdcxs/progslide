@@ -10,6 +10,7 @@ import {
   resolveTextEyebrow,
 } from '../../src/shared/types';
 import { renderCommitCornerTemplate } from '../../src/shared/footerHtml';
+import { projectFontSizeCssVars, resolveProjectFontSizes } from '../../src/shared/fonts';
 import { computeFileDiff, splitLines } from '../../src/shared/diff';
 import { detectFunctions, findEnclosingFunction } from '../../src/shared/functions';
 import { normalizeProject } from '../../src/shared/importing';
@@ -1230,5 +1231,28 @@ describe('slide chrome settings', () => {
       mode: 'custom',
       customText: '{hash}',
     });
+  });
+
+  it('resolves/clamps project font sizes and derives proportional CSS baselines', () => {
+    expect(resolveProjectFontSizes(undefined)).toEqual({ code: 13.5, ui: 12, markdown: 23 });
+    expect(resolveProjectFontSizes({ code: 3, ui: 99, markdown: 20.5 })).toEqual({ code: 9, ui: 18, markdown: 20.5 });
+    const defaults = projectFontSizeCssVars(undefined);
+    expect(defaults['--project-code-fs']).toBe('13.5px');
+    expect(defaults['--project-code-lh']).toBe('24px');
+    expect(defaults['--project-code-ln-fs']).toBe('11px');
+    expect(defaults['--ui-scale']).toBe('1');
+    expect(defaults['--markdown-base']).toBe('23px');
+    expect(defaults['--markdown-hero-base']).toBe('26px');
+    expect(defaults['--markdown-content-title']).toBe('55px');
+    expect(defaults['--markdown-hero-title']).toBe('76px');
+    const custom = projectFontSizeCssVars({ code: 18, ui: 15, markdown: 30 });
+    expect(custom['--project-code-fs']).toBe('18px');
+    expect(custom['--project-code-lh']).toBe('32px');
+    expect(custom['--project-code-ln-fs']).toBe('14.6667px');
+    expect(custom['--code-scale']).toBe('1.3333333333333333');
+    expect(custom['--ui-scale']).toBe('1.25');
+    expect(custom['--markdown-base']).toBe('30px');
+    expect(custom['--markdown-content-title']).toBe('71.7391px');
+    expect(custom['--markdown-hero-title']).toBe('99.1304px');
   });
 });

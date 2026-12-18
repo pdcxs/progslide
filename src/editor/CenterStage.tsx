@@ -171,6 +171,7 @@ export function CenterStage({
             appearance={project.appearance}
             defaults={project.defaults}
             fonts={project.fonts}
+            fontSizes={project.fontSizes}
             footerText={project.footerText}
             showPageNumber={project.showPageNumber}
             pageNumberFormat={project.pageNumberFormat}

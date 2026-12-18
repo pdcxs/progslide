@@ -429,13 +429,90 @@ try {
   await items.nth(3).click();
   await page.waitForFunction(() => document.querySelectorAll('.editor-stage-frame .code-line').length === 28);
   await page.waitForTimeout(160);
+  // Project font-size baselines: code, UI chrome (file tree/tabs) and
+  // Markdown each scale from their own base while headings stay proportional.
+  const codeSizeControl = page.getByLabel('项目代码字号');
+  const uiSizeControl = page.getByLabel('项目UI字号');
+  const markdownSizeControl = page.getByLabel('项目Markdown基准字号');
+  assert.equal(await codeSizeControl.inputValue(), '13.5');
+  assert.equal(await uiSizeControl.inputValue(), '12');
+  assert.equal(await markdownSizeControl.inputValue(), '23');
+  await setRangeInput(codeSizeControl, 18);
+  await setRangeInput(uiSizeControl, 15);
+  await setRangeInput(markdownSizeControl, 30);
+  await page.waitForTimeout(260);
+  const sizedChrome = await page.evaluate(() => {
+    const row = document.querySelector('.editor-stage-frame .code-line:not(.in-focus-hunk)');
+    const tab = document.querySelector('.editor-stage-frame .tab-name');
+    const fileRow = document.querySelector('.editor-stage-frame .file-row');
+    const tabs = document.querySelector('.editor-stage-frame .file-tabs');
+    const code = row ? getComputedStyle(row) : null;
+    return {
+      codeSize: code?.fontSize ?? '',
+      codeLineHeight: code?.lineHeight ?? '',
+      tabSize: tab ? getComputedStyle(tab).fontSize : '',
+      fileRowSize: fileRow ? getComputedStyle(fileRow).fontSize : '',
+      tabsHeight: tabs ? getComputedStyle(tabs).height : '',
+    };
+  });
+  assert.equal(sizedChrome.codeSize, '18px');
+  assert.equal(sizedChrome.codeLineHeight, '32px');
+  assert.equal(sizedChrome.tabSize, '13.75px');
+  assert.equal(sizedChrome.fileRowSize, '15px');
+  assert.equal(sizedChrome.tabsHeight, '55px');
+  await items.nth(6).click();
+  await page.waitForSelector('.editor-stage-frame .content-markdown');
+  const markdownInput = page.getByLabel('Markdown 正文');
+  const originalOutroMarkdown = await markdownInput.inputValue();
+  await markdownInput.fill('# 大标题\n\n正文段落\n\n## 小标题\n\n另一段正文');
+  await page.waitForSelector('.editor-stage-frame .md-h1');
+  const sizedMarkdown = await page.evaluate(() => {
+    const read = (selector) => {
+      const el = document.querySelector(selector);
+      return el ? getComputedStyle(el).fontSize : '';
+    };
+    return {
+      body: read('.editor-stage-frame .content-markdown'),
+      slideTitle: read('.editor-stage-frame .content-title'),
+      h1: read('.editor-stage-frame .md-h1'),
+      h2: read('.editor-stage-frame .md-h2'),
+      paragraph: read('.editor-stage-frame .md-p'),
+    };
+  });
+  assert.equal(sizedMarkdown.body, '30px');
+  assert.ok(Math.abs(parseFloat(sizedMarkdown.slideTitle) - (55 * 30) / 23) < 0.2, `slide title should scale from markdown base: ${sizedMarkdown.slideTitle}`);
+  assert.equal(sizedMarkdown.h1, '45px');
+  assert.equal(sizedMarkdown.h2, '37.5px');
+  assert.equal(sizedMarkdown.paragraph, '30px');
+  await markdownInput.fill(originalOutroMarkdown);
+  await page.waitForTimeout(160);
+  await items.nth(0).click();
+  await page.waitForSelector('.editor-stage-frame .hero-markdown');
+  const sizedHero = await page.evaluate(() => {
+    const markdown = document.querySelector('.editor-stage-frame .hero-markdown');
+    const title = document.querySelector('.editor-stage-frame .hero-title');
+    return {
+      body: markdown ? getComputedStyle(markdown).fontSize : '',
+      title: title ? getComputedStyle(title).fontSize : '',
+    };
+  });
+  assert.ok(Math.abs(parseFloat(sizedHero.body) - (26 * 30) / 23) < 0.2, `hero markdown should scale: ${sizedHero.body}`);
+  assert.ok(Math.abs(parseFloat(sizedHero.title) - (76 * 30) / 23) < 0.3, `hero title should scale: ${sizedHero.title}`);
+  await items.nth(3).click();
+  await page.waitForFunction(() => document.querySelectorAll('.editor-stage-frame .code-line').length === 28);
+  await page.waitForTimeout(160);
   await page.locator('.fonts-panel').getByRole('button', { name: '恢复默认' }).click();
   await page.waitForTimeout(260);
   assert.equal(await codeFontInput.inputValue(), '');
   assert.equal(await uiFontInput.inputValue(), '');
+  assert.equal(await codeSizeControl.inputValue(), '13.5');
+  assert.equal(await uiSizeControl.inputValue(), '12');
+  assert.equal(await markdownSizeControl.inputValue(), '23');
   const resetFontStyle = await page.locator('.editor-stage-frame .code-text').first().evaluate((el) => getComputedStyle(el).fontFamily);
   assert.match(resetFontStyle, /JetBrains Mono/);
-  console.log('✓ custom body/code fonts apply to the slide and reset to built-ins');
+  const resetFontSize = await page.locator('.editor-stage-frame .code-line:not(.in-focus-hunk)').first().evaluate((el) => getComputedStyle(el).fontSize);
+  assert.equal(resetFontSize, '13.5px');
+  console.log('✓ custom body/code fonts and code/UI/Markdown size baselines apply globally and reset to defaults');
 
   // Project-level footer text: replaces the hard-coded {PROGSLIDE label on every
   // non-Canvas slide, supports a custom glyph or plain text, can be hidden, and resets.

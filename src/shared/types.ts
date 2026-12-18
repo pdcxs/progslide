@@ -262,6 +262,15 @@ export interface ProjectFonts {
   code?: string;
 }
 
+export interface ProjectFontSizes {
+  /** Commit code base size in px; default 13.5. */
+  code?: number;
+  /** Slide chrome/file-tree/tab base size in px; default 12. */
+  ui?: number;
+  /** Markdown body base size in px; default 23. Headings/titles scale by ratio. */
+  markdown?: number;
+}
+
 export interface Project {
   version: 1;
   id: string;
@@ -278,6 +287,8 @@ export interface Project {
   defaults: AnimationDefaults;
   /** Optional project-wide custom font families for slides and code. */
   fonts?: ProjectFonts;
+  /** Optional project-wide font-size baselines for code, UI chrome and Markdown. */
+  fontSizes?: ProjectFontSizes;
   /** Custom lower-left footer text; missing uses DEFAULT_FOOTER_TEXT, empty hides it. */
   footerText?: string;
   /** Whether the lower-right page number is shown; missing = true. */

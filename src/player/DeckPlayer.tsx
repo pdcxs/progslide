@@ -365,7 +365,7 @@ export function DeckPlayer({ project, startIndex = 0, onExit, standalone = false
       style={
         {
           ...themeCssVars(project.theme, project.appearance),
-          ...projectFontCssVars(project.fonts),
+          ...projectFontCssVars(project.fonts, project.fontSizes),
         } as CSSProperties
       }
       onPointerMove={wakeUi}
@@ -421,6 +421,7 @@ export function DeckPlayer({ project, startIndex = 0, onExit, standalone = false
               appearance={project.appearance}
               defaults={project.defaults}
               fonts={project.fonts}
+              fontSizes={project.fontSizes}
               footerText={project.footerText}
               showPageNumber={project.showPageNumber}
               pageNumberFormat={project.pageNumberFormat}
@@ -582,6 +583,7 @@ export function DeckPlayer({ project, startIndex = 0, onExit, standalone = false
                           appearance={project.appearance}
                           defaults={project.defaults}
                           fonts={project.fonts}
+                          fontSizes={project.fontSizes}
                           footerText={project.footerText}
                           showPageNumber={project.showPageNumber}
                           pageNumberFormat={project.pageNumberFormat}

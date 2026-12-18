@@ -33,6 +33,7 @@ import type {
   TerminalSlide,
   TextSlide,
   ProjectFonts,
+  ProjectFontSizes,
 } from '../shared/types';
 import {
   DEFAULT_ANIMATION_DEFAULTS,
@@ -89,6 +90,7 @@ export interface SlideRendererProps {
   appearance?: Appearance;
   defaults?: AnimationDefaults;
   fonts?: ProjectFonts;
+  fontSizes?: ProjectFontSizes;
   /** Custom text in the lower-left slide footer; empty hides the brand label. */
   footerText?: string;
   /** Whether the lower-right page number is shown. */
@@ -126,6 +128,7 @@ export function SlideRenderer({
   appearance = DEFAULT_APPEARANCE,
   defaults = DEFAULT_ANIMATION_DEFAULTS,
   fonts,
+  fontSizes,
   footerText = DEFAULT_FOOTER_TEXT,
   showPageNumber = true,
   pageNumberFormat = DEFAULT_PAGE_NUMBER_FORMAT,
@@ -163,7 +166,7 @@ export function SlideRenderer({
       data-slide-id={slide.id}
       data-theme={theme}
       data-appearance={appearance}
-      style={{ ...themeCssVars(theme, appearance), ...projectFontCssVars(fonts) } as CSSProperties}
+      style={{ ...themeCssVars(theme, appearance), ...projectFontCssVars(fonts, fontSizes) } as CSSProperties}
     >
       {body}
       {slide.kind !== 'canvas' && (

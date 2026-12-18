@@ -743,9 +743,9 @@
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
-  --code-fs: 13.5px;
-  --code-lh: 24px;
-  --code-ln-fs: 11px;
+  --code-fs: var(--project-code-fs, 13.5px);
+  --code-lh: var(--project-code-lh, 24px);
+  --code-ln-fs: var(--project-code-ln-fs, 11px);
   background:
     radial-gradient(700px 480px at 85% 15%, rgba(var(--th-accent2-rgb), 0.04), transparent 65%),
     var(--th-code-bg);
@@ -760,7 +760,7 @@
   position: relative;
   display: flex;
   align-items: flex-start;
-  min-height: 24px;
+  min-height: var(--code-lh);
   padding-right: 24px;
   border-left: 2px solid transparent;
   color: var(--th-text);
@@ -1103,7 +1103,10 @@
   padding: 22px 24px 28px;
   background: radial-gradient(600px 320px at 90% 0%, rgba(var(--th-accent-rgb), 0.04), transparent 70%);
   color: var(--th-text-soft);
-  font: 500 16px/1.7 var(--font-mono);
+  font-family: var(--font-mono);
+  font-size: calc(16px * var(--code-scale, 1));
+  font-weight: 500;
+  line-height: 1.7;
 }
 
 .terminal-command-line {
@@ -1360,7 +1363,7 @@
   max-width: 980px;
   margin: 19px 0 0;
   color: var(--th-text);
-  font-size: 55px;
+  font-size: var(--markdown-content-title, 55px);
   font-weight: 680;
   line-height: 1.15;
   letter-spacing: -0.045em;
@@ -1379,7 +1382,7 @@
 .content-markdown {
   max-width: 900px;
   color: var(--th-text-soft);
-  font-size: 23px;
+  font-size: var(--markdown-base, 23px);
   font-weight: 450;
   line-height: 1.68;
 }
@@ -1424,7 +1427,7 @@
 .hero-title {
   margin: 0;
   color: var(--th-text);
-  font-size: 76px;
+  font-size: var(--markdown-hero-title, 76px);
   font-weight: 700;
   line-height: 1.08;
   letter-spacing: -0.055em;
@@ -1436,7 +1439,7 @@
   max-width: 810px;
   margin-top: 30px;
   color: var(--th-text-soft);
-  font-size: 26px;
+  font-size: var(--markdown-hero-base, 26px);
   font-weight: 450;
   line-height: 1.6;
 }
@@ -1714,13 +1717,13 @@
    inserts a shrink step before the next block is focused, so these transitions
    visibly play in both directions. */
 .code-line.in-focus-hunk {
-  font-size: calc(13.5px * var(--hunk-zoom, 1.2));
-  line-height: calc(24px * var(--hunk-zoom, 1.2));
+  font-size: calc(var(--code-fs) * var(--hunk-zoom, 1.2));
+  line-height: calc(var(--code-lh) * var(--hunk-zoom, 1.2));
 }
 
 .code-line.in-focus-hunk .code-ln {
-  font-size: calc(11px * var(--hunk-zoom, 1.2));
-  line-height: calc(24px * var(--hunk-zoom, 1.2));
+  font-size: calc(var(--code-ln-fs) * var(--hunk-zoom, 1.2));
+  line-height: calc(var(--code-lh) * var(--hunk-zoom, 1.2));
 }
 
 .code-line.in-focus-hunk:not(.ln-inserted):not(.ln-removing) {
@@ -2266,4 +2269,135 @@
 .md-math-block.md-typing {
   font-family: var(--font-mono);
   white-space: pre-wrap;
+}
+
+/* ---------------------------------------------------------------------------
+   Project-wide typography baselines
+   Defaults reproduce the original sizes exactly (--ui-scale: 1); changing the
+   project UI size scales file tree, tabs and slide chrome together.
+--------------------------------------------------------------------------- */
+.commit-topline {
+  font-size: calc(10.5px * var(--ui-scale, 1));
+}
+
+.ps-mini-mark {
+  font-size: calc(10px * var(--ui-scale, 1));
+}
+
+.commit-repo {
+  font-size: calc(12px * var(--ui-scale, 1));
+}
+
+.commit-meta {
+  font-size: calc(12px * var(--ui-scale, 1));
+}
+
+.commit-avatar {
+  font-size: calc(10px * var(--ui-scale, 1));
+}
+
+.explorer-eyebrow {
+  font-size: calc(9px * var(--ui-scale, 1));
+}
+
+.explorer-repo {
+  font-size: calc(13px * var(--ui-scale, 1));
+}
+
+.explorer-count {
+  font-size: calc(10px * var(--ui-scale, 1));
+}
+
+.file-row {
+  height: calc(25px * var(--ui-scale, 1));
+  font-size: calc(12px * var(--ui-scale, 1));
+}
+
+.tree-badge {
+  font-size: calc(9px * var(--ui-scale, 1));
+}
+
+.tree-empty {
+  font-size: calc(12px * var(--ui-scale, 1));
+}
+
+.explorer-foot {
+  height: calc(32px * var(--ui-scale, 1));
+  font-size: calc(9.5px * var(--ui-scale, 1));
+}
+
+.file-tabs {
+  height: calc(44px * var(--ui-scale, 1));
+}
+
+.file-tab {
+  font-size: calc(12px * var(--ui-scale, 1));
+}
+
+.tab-status {
+  width: calc(15px * var(--ui-scale, 1));
+  height: calc(15px * var(--ui-scale, 1));
+  font-size: calc(9.5px * var(--ui-scale, 1));
+}
+
+.tab-name {
+  font-size: calc(11px * var(--ui-scale, 1));
+}
+
+.tabs-empty {
+  font-size: calc(12px * var(--ui-scale, 1));
+}
+
+.code-meta {
+  height: calc(29px * var(--ui-scale, 1));
+  font-size: calc(10px * var(--ui-scale, 1));
+}
+
+.code-lang {
+  font-size: calc(8.5px * var(--ui-scale, 1));
+}
+
+.terminal-titlebar {
+  height: calc(40px * var(--ui-scale, 1));
+}
+
+.terminal-titlebar-label {
+  font-size: calc(10.5px * var(--ui-scale, 1));
+}
+
+.generated-eyebrow {
+  font-size: calc(9.5px * var(--ui-scale, 1));
+}
+
+.generated-title-row h2 {
+  font-size: calc(21px * var(--ui-scale, 1));
+}
+
+.generated-count {
+  font-size: calc(12px * var(--ui-scale, 1));
+}
+
+.gen-row {
+  min-height: calc(27px * var(--ui-scale, 1));
+  font-size: calc(12px * var(--ui-scale, 1));
+}
+
+.generated-foot {
+  font-size: calc(11px * var(--ui-scale, 1));
+}
+
+.eyebrow-line {
+  font-size: calc(10.5px * var(--ui-scale, 1));
+}
+
+.hero-kicker {
+  font-size: calc(11px * var(--ui-scale, 1));
+}
+
+.ps-footer {
+  font-size: calc(9.5px * var(--ui-scale, 1));
+}
+
+.ps-footer-glyph {
+  font-size: calc(13px * var(--ui-scale, 1));
 }

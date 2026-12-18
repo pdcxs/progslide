@@ -23,6 +23,7 @@ import type {
   FileTypingMode,
   PauseMode,
   ProjectFonts,
+  ProjectFontSizes,
   Slide,
   TerminalSlide,
   TerminalCommand,
@@ -47,7 +48,13 @@ import {
 } from '../shared/types';
 import { baseName } from '../shared/program';
 import { markdownUnits } from '../shared/markdownBlocks';
-import { resolveProjectFonts, sanitizeFontFamily } from '../shared/fonts';
+import {
+  DEFAULT_PROJECT_FONT_SIZES,
+  PROJECT_FONT_SIZE_LIMITS,
+  resolveProjectFonts,
+  resolveProjectFontSizes,
+  sanitizeFontFamily,
+} from '../shared/fonts';
 import { CANVAS_TEMPLATES } from '../shared/canvasTemplates';
 import { ENTRANCE_OPTIONS, fileStatusLabel, uid } from '../shared/defaults';
 import type { Appearance, ThemeFamilyId } from '../shared/themes';
@@ -110,6 +117,8 @@ export interface InspectorProps {
   onDefaultsChange: (patch: Partial<AnimationDefaults>) => void;
   fonts?: ProjectFonts;
   onFontsChange: (patch: Partial<ProjectFonts>) => void;
+  fontSizes?: ProjectFontSizes;
+  onFontSizesChange: (patch: Partial<ProjectFontSizes>) => void;
   footerText?: string;
   onFooterTextChange: (footerText: string | undefined) => void;
   showPageNumber?: boolean;
@@ -138,6 +147,8 @@ export function Inspector({
   onDefaultsChange,
   fonts,
   onFontsChange,
+  fontSizes,
+  onFontSizesChange,
   footerText,
   onFooterTextChange,
   showPageNumber,
@@ -197,7 +208,12 @@ export function Inspector({
           onAppearanceChange={onAppearanceChange}
         />
         <DefaultsControls defaults={defaults} onDefaultsChange={onDefaultsChange} />
-        <FontControls fonts={fonts} onFontsChange={onFontsChange} />
+        <FontControls
+          fonts={fonts}
+          onFontsChange={onFontsChange}
+          fontSizes={fontSizes}
+          onFontSizesChange={onFontSizesChange}
+        />
         <FooterBrandControls
           footerText={footerText}
           onFooterTextChange={onFooterTextChange}
@@ -315,27 +331,39 @@ function ThemeControls({
 function FontControls({
   fonts,
   onFontsChange,
+  fontSizes,
+  onFontSizesChange,
 }: {
   fonts?: ProjectFonts;
   onFontsChange: (patch: Partial<ProjectFonts>) => void;
+  fontSizes?: ProjectFontSizes;
+  onFontSizesChange: (patch: Partial<ProjectFontSizes>) => void;
 }) {
   const resolved = resolveProjectFonts(fonts);
-  const custom = Boolean(resolved.ui || resolved.code);
+  const resolvedSizes = resolveProjectFontSizes(fontSizes);
+  const customSizes =
+    resolvedSizes.code !== DEFAULT_PROJECT_FONT_SIZES.code ||
+    resolvedSizes.ui !== DEFAULT_PROJECT_FONT_SIZES.ui ||
+    resolvedSizes.markdown !== DEFAULT_PROJECT_FONT_SIZES.markdown;
+  const custom = Boolean(resolved.ui || resolved.code) || customSizes;
   return (
     <section className="panel-section fonts-panel" aria-label="项目字体设置">
       <div className="section-title-row">
-        <div className="section-title">项目字体 · 全局统一</div>
+        <div className="section-title">项目字体与字号 · 全局统一</div>
         <button
           type="button"
           className="fonts-reset-btn"
           disabled={!custom}
-          onClick={() => onFontsChange({ ui: '', code: '' })}
+          onClick={() => {
+            onFontsChange({ ui: '', code: '' });
+            onFontSizesChange({ code: undefined, ui: undefined, markdown: undefined });
+          }}
         >
           恢复默认
         </button>
       </div>
       <p className="field-help">
-        这两项是项目级设置，对本项目的全部幻灯片统一生效（提交页、终端页、文本页及放映界面），不能按页单独覆盖。填本机已安装的字体名即可（可写多个，用逗号分隔）；缺失时会自动回退到内置字体。编辑器工作台本身保持原字体。
+        字体和字号都是项目级设置，对本项目的全部幻灯片统一生效（提交页、终端页、文本页及放映界面），不能按页单独覆盖。字体可填本机已安装的字体名（可写多个，用逗号分隔），缺失时会自动回退到内置字体。编辑器工作台本身保持原字体。
       </p>
       <Field label="界面与正文" hint="例如 Fira Sans、Inter 或「思源黑体」。留空使用内置 Manrope。">
         <input
@@ -373,6 +401,42 @@ function FontControls({
           ))}
         </datalist>
       </Field>
+      <div className="font-size-controls" aria-label="项目字号基准设置">
+        <div className="section-title">字号基准 · 全局统一</div>
+        <p className="field-help">
+          代码字号作用于提交页代码区和终端；UI 字号作用于文件树、标签页、代码元信息、终端标题栏和生成文件等；Markdown 基准字号会按原比例同时缩放正文、Markdown 标题和文本页大标题（标题与正文保持不同大小，不会统一成同一字号）。
+        </p>
+        <RangeControl
+          label="代码字号"
+          value={resolvedSizes.code}
+          min={PROJECT_FONT_SIZE_LIMITS.code.min}
+          max={PROJECT_FONT_SIZE_LIMITS.code.max}
+          step={PROJECT_FONT_SIZE_LIMITS.code.step}
+          onChange={(value) => onFontSizesChange({ code: value })}
+          display={`${resolvedSizes.code}px`}
+          ariaLabel="项目代码字号"
+        />
+        <RangeControl
+          label="UI 字号（文件 / 标签等）"
+          value={resolvedSizes.ui}
+          min={PROJECT_FONT_SIZE_LIMITS.ui.min}
+          max={PROJECT_FONT_SIZE_LIMITS.ui.max}
+          step={PROJECT_FONT_SIZE_LIMITS.ui.step}
+          onChange={(value) => onFontSizesChange({ ui: value })}
+          display={`${resolvedSizes.ui}px`}
+          ariaLabel="项目UI字号"
+        />
+        <RangeControl
+          label="Markdown 基准字号"
+          value={resolvedSizes.markdown}
+          min={PROJECT_FONT_SIZE_LIMITS.markdown.min}
+          max={PROJECT_FONT_SIZE_LIMITS.markdown.max}
+          step={PROJECT_FONT_SIZE_LIMITS.markdown.step}
+          onChange={(value) => onFontSizesChange({ markdown: value })}
+          display={`${resolvedSizes.markdown}px`}
+          ariaLabel="项目Markdown基准字号"
+        />
+      </div>
     </section>
   );
 }

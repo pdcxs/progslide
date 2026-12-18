@@ -4356,3 +4356,21 @@
   flex: none;
   white-space: nowrap;
 }
+
+.font-size-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(171, 202, 190, 0.1);
+}
+
+.font-size-controls .section-title {
+  margin-bottom: 0;
+}
+
+.font-size-controls .field-help {
+  margin-top: -2px;
+  line-height: 1.55;
+}

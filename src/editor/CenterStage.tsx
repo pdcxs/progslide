@@ -171,6 +171,7 @@ export function CenterStage({
             appearance={project.appearance}
             defaults={project.defaults}
             fonts={project.fonts}
+            playbackSpeed={playback.speed}
           />
         </StageFrame>
       </div>

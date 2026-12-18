@@ -26,9 +26,9 @@ npm start
 
 打开 <http://127.0.0.1:8787>。首页点击 **打开内置示例** 可以直接看一个 7 页的 Rust「pulse 令牌桶」代码故事；也可以 **导入 Git 仓库**，或从一张空白幻灯片开始。
 
-> 从 Git 仓库克隆后，`demo/pulse-source` 里的嵌套 `.git` 历史目录不会随外层仓库提交。内置示例和离线示例仍然可以直接使用；如果想用「导入 Git 仓库」再次导入示例的 3 个提交，先运行一次 `npm run demo` 重新生成该示例仓库（`npm run test:e2e` 会自动执行这一步）。
+> 从 Git 仓库克隆后，`demo/pulse-source` 和 `demo/long-jump-source` 里的嵌套 `.git` 历史目录不会随外层仓库提交。内置示例和离线示例仍然可以直接使用；如果想用「导入 Git 仓库」再次导入示例仓库，先运行一次 `npm run demo` 重新生成这两个示例仓库（`npm run test:e2e` 会自动执行这一步）。
 
-不想先启动服务？仓库里也带了一份已经导出的示例放映：[`demo/pulse-demo.html`](demo/pulse-demo.html)，在浏览器中直接打开即可（约 850 KB，完全离线）。
+不想先启动服务？仓库里也带了两份已经导出的示例放映：[`demo/pulse-demo.html`](demo/pulse-demo.html)（7 页的 Pulse 令牌桶故事，约 850 KB）和 [`demo/long-jump-demo.html`](demo/long-jump-demo.html)（**长距离滚动演示：第 1 行 → 第 60 行**，打开后按空格按 Hunk 前进即可看到镜头跨越 59 行、到达后固定再开始输入），在浏览器中直接打开即可，完全离线。
 
 开发模式（前端热更新 + API 服务）：
 
@@ -94,7 +94,7 @@ ProgSlide 只是一个在你电脑终端里运行的前端服务；**关闭浏�
 - **文件创建、重命名、删除动画（更慢的缓动）**：处理到新增 / 重命名 / 删除的文件时，代码区会弹出对应的动效卡片（`FILE CREATED / FILE RENAMED / FILE DELETED`）；文件树里对应路径会滑入、划掉淡出或切换成新路径。新建和删除不再只是代码面板内容的突变。新建 / 重命名卡片停留约 **0.98 秒**、删除约 **1.04 秒**；卡片入场 0.72s、树行创建 0.96s / 删除 1.02s / 重命名 0.96s、图标 0.95s，标签出现 0.5s，统一改用平滑的 ease-in-out 缓动而非短促的 ease-out。**除整页的第一个动画由首段等待门控制外，后续每个文件的新建 / 删除 / 重命名卡片开始前也都有内置空格停顿**（提示为「等待按空格继续 · 新建文件」等）。可查看[切换后等待创建](docs/screenshots/creation-gate.png)、[新建文件](docs/screenshots/file-created.png)、[删除文件](docs/screenshots/lifecycle-deleted.png)、[重命名文件](docs/screenshots/lifecycle-renamed.png)的截图。
 - **当前改动块 / Hunk 聚焦（可关闭）**：播放代码变化时，**只放大当前正在播放的实际改动行**——也就是旧/新文件中真正被删除或新增的连续行，**绝不包含统一 diff 的上下文行**。当前改动行会有更明显的高亮、淡强调底色和「聚焦 Hunk 1/2 · L行号」标记；上下文、其他改动块和文件其余部分始终保持 `13.5px / 24px` 的正常字号。判断行是否属于聚焦范围用的是旧/新文件各自的 `focusHunk` 半开行号区间，且这些区间只由当前改动块的长度生成，不是整个文件，也不是统一 hunk 的上下文范围。默认放大比例为 `120%`（`13.5px → 16.2px`、`24px → 28.8px`），可在统一默认或本页覆盖中调整。
   - **追加函数的回归例子**：旧文件是 `pub fn test() { … }` 三行，新提交只在下方追加 `pub fn another_hunk() { … }`。这时只放大新插入的第 4–7 行（一个空行 + 新函数的 3 行）；上面三行旧函数仍是 `13.5px`。截图见[追加函数只放大新增块](docs/screenshots/appended-function-hunk.png)。单元测试还断言该例的 `focusHunk` 旧范围为 `[3,3)`（为空）、新范围为 `[3,7)`，且整个播放过程中 `o0 / o1 / o2` 三个旧行 ID 从未进入放大集合。
-  - **平滑缓动滚动，同时保证当前行和当前 Hunk 可见**：聚焦行切换、敲入字符、换行、Hunk 放大/缩小引起行高变化时，代码视口会用 `requestAnimationFrame` + **三次 ease-in-out** 把 `scrollTop` 过渡到目标位置：速度从 0 慢慢加快，在中段达到峰值，再慢慢减到 0，**不冲过目标、不回落、不回弹**。新聚焦/换 Hunk 的滚动约 **0.76–1.15 秒**，同一行内的跟随滚动约 **0.5–0.85 秒**，距离越远停留越久，给观众更多反应时间；同一目标的逐字符重绘不会重新启动动画，避免每个字都减速急停。`ResizeObserver` 监听行/视口尺寸，手动滚走后会把当前行拉回。如果新的聚焦行完全在视口外，仍会先用最小的即时滚动把它露出来（保证当前行始终可见），再从静止缓缓滚到舒适的阅读位置。视口会把当前 Hunk 的实际改动行一起纳入取景：**整个 Hunk 放得下时优先把所有改动行都放进安全显示区域**；Hunk 高于视口时优先保证正在变化的行可见。端到端测试在 96 行、两个相距很远的 Hunk 的文件上用逐帧采样验证当前行和整个 Hunk 都不越界、滚动单调无回弹，并记录到足够多的中间滚动位置，见[长文件滚动截图](docs/screenshots/long-file-scroll.png)。
+  - **先把镜头移动到新 Hunk 并完全停下，再开始输入**：每个 Hunk 的流程是 `聚焦 Hunk → 340ms 放大 → 镜头缓动 900ms（乘播放倍速）→ 额外留白 → 才开始删除/输入`。镜头动画使用 `requestAnimationFrame` + **三次 ease-in-out**：速度从 0 慢慢加快，在中段达到峰值，再慢慢减到 0，**不冲过目标、不回落、不回弹**。900ms 到 1.2s 左右的移动给观众足够时间看清从长文件第 1 行到第 60 行这样的跨越（见[长距离滚动示例](demo/long-jump-demo.html)）；即使把预览/放映速度开到 2×，镜头时长也按同一倍速缩放，并在第一个字出现前完成。放大动画或 `ResizeObserver` 在移动过程中改变了 Hunk 行高时，只**原地更新**镜头目的地，绝不重启或叠加第二段滚动。<br>**正在输入时视口固定不动**：打字阶段不再做任何取景动画，当前行、整块放得下的 Hunk 已在镜头停稳时一起进入安全显示区域；只有 Hunk 本身高于视口、当前行即将离开安全区域时才做一次最小幅度的即时校正（没有动画）。取景时**整个 Hunk 放得下会优先把所有改动行放进安全显示区域**，Hunk 高于视口才以当前聚焦行为中心。旧的缩放/滚动像素换算问题也已修复：舞台被 CSS 缩小后会把屏幕像素正确换算成布局像素再设置 `scrollTop`，不会因为少滚动一段而在打字时被连续推回。端到端测试在 96 行、相距很远的两个 Hunk 文件上逐帧验证：镜头滚动有足够多中间值、方向不反转（不回弹）、整个 Hunk 不越界；一旦出现 `.is-focus` 正在输入的当前行，`typingScrollChanges` 必须为 0。可查看[长文件滚动截图](docs/screenshots/long-file-scroll.png)和[第 60 行到达后的长距离演示](docs/screenshots/long-jump.png)。
 - Hunk/改动块切换顺序是固定的：当前改动块修改完成（若配置了断点，先等 `Space`）→ **先清除放大并停 300ms 让旧改动块缩回正常大小** → 设置下一个改动块并停 340ms 让它放大 → **之后才开始下一个改动块的删除/录入动画**。每个 diff 改动块都会单独聚焦和缩小；即使统一 diff 因上下文较近把两个改动块归入同一个暂停 Hunk，它们也不会被同时放大。
   - 删除阶段聚焦待删除 Hunk，录入阶段聚焦正在输入的 Hunk；最后一个 Hunk 完成后也会缩回原大小。切换成「整块显示」时没有逐 Hunk 动画，因此不会放大。关闭「改动聚焦」会取消 Hunk 放大和高亮，并省去缩放过渡时间，但保留普通滚动定位。
 - **修改文件**：逐字键入（默认）；**新增文件**：整块显示所有最终内容，不做逐字动画（默认）。这是「自动」模式。
@@ -115,6 +115,18 @@ ProgSlide 只是一个在你电脑终端里运行的前端服务；**关闭浏�
 - **跳过此提交**：提交页的底部按钮和「页面操作」里都有这个按钮。点击后整页会从项目时间线中移除——不是隐藏、不是折叠，**放映和导出都会完全跳过它**；保存并刷新后也不会回来。5 秒内的「撤销」提示条可以恢复，其他页面不受影响。
 
 > **关于「真实录入」**：Git 只记录每个版本的快照，不知道你当时具体怎样敲键盘。ProgSlide 的逐字动画是根据提交前后的**逐行差异合成**的，不是录屏回放。函数断点使用轻量启发式识别（覆盖范围见下面的「语言支持」）；识别不到函数边界时会自然退化为按改动段落停，也可以直接改用按行、按文件或按 Hunk。
+
+### 长距离滚动演示：第 1 行 → 第 60 行
+
+![长距离滚动示例到达第 60 行后开始输入](docs/screenshots/long-jump.png)
+
+除了 7 页的 Pulse 主示例，仓库还带了一份专门展示新镜头行为的单页离线演示：[`demo/long-jump-demo.html`](demo/long-jump-demo.html)。它来自一个真实的 72 行 Rust 文件，两次提交只改了第 1 行和第 60 行，Hunk 相隔 59 行：
+
+1. 用浏览器直接打开该 HTML（或在本地服务里导入 `demo/long-jump-source` 的最新提交 / 保存 `demo/long-jump-project.json`）。
+2. 按 `Space` 开始，第 1 行的镜头到位后输入开始；按一次 `Space` 通过第一个「按 Hunk」停顿。
+3. 此时镜头用约 0.9 秒的三次 ease-in-out 从顶部跨过第 2…59 行，到达第 60 行附近；**镜头完全停稳后**才会开始第 60 行的字符输入。输入期间视口不会再滚动。
+
+该示例由 [`scripts/build-long-jump-demo.mjs`](scripts/build-long-jump-demo.mjs) 生成（`npm run demo` 会同时重建两个示例仓库和各自的 JSON，`npm run demo:long-jump` 只重建长距离示例）。项目标题是「长距离滚动演示：第 1 行 → 第 60 行」，属性面板里也可以把它改成自己的讲解页。
 
 ### 统一动画默认与每页覆盖
 
@@ -309,11 +321,15 @@ progslide/
 │  │  └─ exporter.ts         单文件 HTML 生成与下载
 │  ├─ generated/player/      构建产物：内联进导出 HTML 的独立播放器
 │  └─ styles/                base / slide / player / editor 四组样式
-├─ scripts/build-demo.mjs    生成真实 Git 示例仓库和示例项目
+├─ scripts/build-demo.mjs    生成 Pulse 示例仓库和 7 页示例项目
+├─ scripts/build-long-jump-demo.mjs  生成第 1 行 → 第 60 行的长距离滚动示例
 ├─ demo/
 │  ├─ pulse-source/          可再次导入的真实示例 Git 仓库（3 个提交）
 │  ├─ demo-project.json      7 页示例演示（默认深色主题）
-│  └─ pulse-demo.html        已导出的离线示例放映
+│  ├─ pulse-demo.html        已导出的离线示例放映
+│  ├─ long-jump-source/      72 行、改动位于第 1/60 行的长距离示例仓库
+│  ├─ long-jump-project.json 长距离滚动演示项目（1 页）
+│  └─ long-jump-demo.html    长距离滚动演示的离线导出
 ├─ tests/
 │  ├─ unit/engine.test.ts    diff / 函数识别 / 断点与生命周期事件 / 聚焦 / 终端程序测试
 │  ├─ unit/languages.test.ts 101 个语法加载、语言识别、歧义扩展名与分词测试
@@ -331,7 +347,7 @@ progslide/
 - 除了可选的边界断点，程序还编译了**内建的过渡等待门**：`waitKind: 'switch'` 在切换文件动画（`start-file`）前，`waitKind: 'lifecycle'` 在后续文件的新建/删除/重命名卡片（`file-event`）前。它们不增加时间轴时长，也不依赖所选的按行/函数/文件/Hunk 模式；按文件模式的前一个「按文件」门正好停在切换动画前时不会重复叠加门；
 - 文件生命周期事件与快照字段（`fileEvent`、`treePaths`、`fileStatuses`）一起驱动创建/重命名/删除卡片和文件树动画；`start-file` 会设置 `fileSwitch`，播放 **820ms** 的切换横幅与入场动画后，由 `clear-file-switch` 清除；新建/重命名生命周期动作各 **980ms**，删除 **1040ms**，并与 CSS 里的慢速 ease-in-out 过渡对齐；最终快照仍与逐步执行结果一致；
 - 当前 Hunk 由 `focusHunk` 和 `focusLineId` 共同驱动：`focusHunk` 的旧/新行号半开区间来自**当前改动块**的 `deleted.length / inserted.length`（`oldStart…oldStart+deleted.length`、`newStart…newStart+inserted.length`），**不是** `DiffHunk` 的上下文范围；只有落在这些区间内的 `.in-focus-hunk` 行按 `zoomScale` 放大。程序在每个改动块开始前插入「聚焦 + 340ms 放大」，块结束后插入「清除 + 300ms 缩小」，因此下一个改动块的录入动作一定发生在旧块缩回、新块放大之后；
-- 聚焦行的滚动由 `useLayoutEffect` 在绘制前启动并完成最小的即时露行，再用 `requestAnimationFrame` 的三次 **ease-in-out** 动画滚动到取景目标；新聚焦/换 Hunk 约 0.76–1.15s，同一行跟随约 0.5–0.85s，动画状态保存在 ref 中，同一目标的逐字符重绘不会重启动画，效果持续到完成；组件卸载、换文件或用户手动滚走时取消。`ResizeObserver`、逐字符渲染和视口 `scroll` 事件共同维持。目标位置优先把当前 Hunk 的所有 `.in-focus-hunk` 改动行居中放进安全区域，Hunk 高于视口时才退化为以当前聚焦行为中心；动画滚动期间忽略自身的 `scroll` 事件，用户手动滚走则取消动画并立即恢复跟踪；
+- **镜头先于输入**：`buildCommitProgram` 在每次 `focus-hunk` 的 340ms 放大步骤之后插入一个 `CODE_CAMERA_SCROLL_MS - 340 + CODE_CAMERA_SETTLE_PAD_MS`（900 − 340 + 160 = **720ms**）的 `镜头对准后开始输入` 等待步骤，所以从聚焦动作算起共有 1060ms 程序时间留给放大和镜头；播放倍速会同时缩放程序时间和 `SlideRenderer` 里的镜头时长（`CODE_CAMERA_SCROLL_MS / playbackSpeed`），2× 时仍会先完成 450ms 的镜头再输入。`useLayoutEffect` 启动 `requestAnimationFrame` 三次 ease-in-out 镜头；`cameraKey` 标识当前 Hunk，镜头移动中 `ResizeObserver`/缩放只更新 `animation.to` 而不重置 `startedAt`，组件卸载、换文件或用户手动滚走时取消。**输入阶段（非新 Hunk）不再做居中或任何补间动画**：只有 Hunk 高于视口导致当前行要离开安全区时，才用最小幅度的即时校正。插入型 Hunk 用相邻已有行作为镜头锚点，让镜头可先到达、空行出现后再开始输入。舞台 CSS 缩放会把 `getBoundingClientRect` 的屏幕像素正确换算为布局像素（`offsetHeight / rect.height` 后乘回差值），避免少滚一段后又在输入时被逐字推回。目标位置优先把当前 Hunk 的所有 `.in-focus-hunk` 改动行居中放进安全区域，Hunk 高于视口时才退化为以当前聚焦行为中心；动画滚动期间忽略自身的 `scroll` 事件；
 - 删除使用可解析的 `deleteMode` / `deleteSpeed`：整块模式生成 `mark-remove + remove-lines`（时长按删除速度缩放）；逐字模式生成 `mark-remove(duration:0) → delete-char… → remove-lines`，`delete-char` 从行尾按码点逐个移除字符，并把当前行设为 `editing/removing` 聚焦行；
 - 等行数替换块使用 `planLineMorph(oldLine, newLine)` 计算最长公共前缀/后缀，只生成差异部分的 `delete-char`、`type-char`（带 `at` 插入位置）与 `finish-line-edit` 动作：行仍留在原位，最后切换到新行 ID。`CommitSnapshot.cursorIndex` 记录按 Unicode 码点计的光标列：普通追加在行尾，按 `at` 插入后为 `at + 1`，按 `at` 删除后为 `at`（夹在当前行长内），`begin-line-edit` 把光标放到公共前缀末尾；渲染层把光标插进对应高亮 token，而不是永远挂在行尾。行数不一致或整段重写时回退旧的整行删除 + 逐字输入路径；这些动作仍满足「最终快照等于静态快照」的不变量；
 - 每页的 `contextFiles` 保存该提交里未变化文件的文本；渲染层把它们和未参与动画的变化文件合成 `extraFiles`，全部作为标签和文件树叶子显示，但只读、不进入动画时间轴。文件树用平滑 `scrollTo` 保持活动行可见，标签栏用平滑横向滚动保持活动标签可见；切换查看额外文件时，代码区沿用切换入场动画；旧项目在编辑器加载时按 `source.repoPath` 自动补读上下文文件；
@@ -372,7 +388,7 @@ npm run test:e2e     # Playwright 端到端验收（约 110–160 秒）
 - 导出 HTML 下载；离线新上下文中加载，从封面首段等待门按 `Space` 开始，再按 `Space` 启动终端页的首段动画；键盘暂停/继续、跳到 Canvas 页并确认沙箱 iframe 中 Canvas 正常运行、无外部请求；
 - 从真实示例仓库通过导入对话框创建项目；追加单个提交；**跳过某个提交**并在刷新后确认它彻底不在时间线；添加并编辑 Markdown 文本页与 Canvas 页；删除后撤销；刷新后数据仍在；两次点击删除项目；
 - 另建一个一次提交包含新增、删除、重命名、修改四类变化的真实 Git 仓库，通过 UI 导入并放映，核对创建/删除/重命名卡片的出现顺序、内建停顿（「切换文件」「删除文件」「重命名文件」）在卡片之前出现、树行动的 CSS 动画、活动标签以及最终文件树；
-- 再建一个 96 行、两个 Hunk 相距很远的真实文件仓库：在打字期间用 `requestAnimationFrame` 逐帧采样，确认当前聚焦行从不出现在代码视口外、整个 `in-focus-hunk` Hunk 也从不越界、滚动位置经历足够多中间值（缓动而非只跳变）、滚动方向不发生反转（不回弹），视口确实发生了滚动；并验证两个「按 Hunk」停顿都被触发、最终仍是 96 行。
+- 再建一个 96 行、两个 Hunk 相距很远的真实文件仓库：用 `requestAnimationFrame` 逐帧采样，确认镜头在 `.is-focus` 出现前已经从第 8 行附近缓动到第 75 行附近、经历足够多中间值、方向不发生反转（不回弹），并且**输入阶段 `.is-focus` 显示期间 `typingScrollChanges` 严格为 0**（视口完全固定，不再边输入边滚）；整个 `in-focus-hunk` 从不越界，当前聚焦行也始终在视口内；同时验证两个「按 Hunk」停顿都被触发、最终仍是 96 行。
 - 同一个 96 行仓库还包含 24 个未改动文件：标签栏和文件树必须各有 25 项；依次点开最后的上下文文件、再点回 `long.ts`，确认当前标签和当前树行始终落在各自滚动容器内（平滑滚动到可见区域），并且文件树/标签能滚动。
 - **精确复现报告的追加函数例子**：旧文件是 `pub fn test()` 三行，新提交只在下方追加 `pub fn another_hunk()`；暂停在新函数输入中，逐行读取 DOM 后确认 `o0 / o1 / o2` 三行旧函数不在 `in-focus-hunk` 中且字号保持 `13.5px`，只有新文件第 4–7 行（空行 + 新函数）为 `16.2px`。截图见[追加函数只放大新增块](docs/screenshots/appended-function-hunk.png)。
 - **字符级原地修改 + 逐字删除 + 光标位置**：用 `word → world` 和相隔几行的 `remove me` 删除做真实导入预览，逐帧记录第一行文本只经历 `word → world`（只有一个新字符 `l`，没有变空/全行重打），并记录 `remove me` 作为 `ln-removing` 行逐字符缩短出 1–8 个字符的中间长度；同时逐帧用 DOM Range 读取光标前的字符数，确认 `world` 时 `l` 后、`d` 前的位置是 4（从未是行尾 5），退格时也跟随缩短后的行尾。在统一动画设置弹窗中先核对删除速度默认是 20，再把它设为 15、删除方式切到「逐字删除」，并核对属性面板跟随值。

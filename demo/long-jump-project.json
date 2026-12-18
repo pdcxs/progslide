@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "id": "demo-long-jump",
+  "title": "长距离滚动演示：第 1 行 → 第 60 行",
+  "subtitle": "先平滑移动镜头，固定好画面，再开始输入代码。",
+  "createdAt": "2026-12-18T09:30:00.000Z",
+  "updatedAt": "2026-12-18T09:30:00.000Z",
+  "source": {
+    "repoName": "long-jump-walkthrough"
+  },
+  "slides": [
+    {
+      "id": "demo-slide-long-jump",
+      "kind": "commit",
+      "startOnSpace": true,
+      "animation": "none",
+      "headline": "镜头先到，代码再开始",
+      "caption": "第 1 行 → 第 60 行：视角平滑跨越长文件，等镜头固定后才开始输入。",
+      "commit": {
+        "hash": "b7af33630d15959527e9de378da94fde5f1d74f2",
+        "shortHash": "b7af336",
+        "subject": "feat: start at line 1 and arrive at line 60",
+        "body": "A long-distance camera move with two tiny edits: line 1 opens the trip,\nline 60 marks the milestone. The viewport travels before typing starts.",
+        "author": "Journey Tester",
+        "email": "journey@example.com",
+        "date": "2026-11-06T10:32:00+08:00",
+        "parents": [
+          "2d9d6e1d5b99dcab34c64948c380803f429d7ab4"
+        ],
+        "repoName": "long-jump-walkthrough"
+      },
+      "files": [
+        {
+          "id": "long-jump-file-src-walkthrough-rs",
+          "path": "src/walkthrough.rs",
+          "oldPath": "src/walkthrough.rs",
+          "status": "modified",
+          "oldContent": "pub const JOURNEY_START: &str = \"line 01\";\npub const STOP_02: u32 = 2;\npub const STOP_03: u32 = 3;\npub const STOP_04: u32 = 4;\npub const STOP_05: u32 = 5;\npub const STOP_06: u32 = 6;\npub const STOP_07: u32 = 7;\npub const STOP_08: u32 = 8;\npub const STOP_09: u32 = 9;\npub const STOP_10: u32 = 10;\npub const STOP_11: u32 = 11;\npub const STOP_12: u32 = 12;\npub const STOP_13: u32 = 13;\npub const STOP_14: u32 = 14;\npub const STOP_15: u32 = 15;\npub const STOP_16: u32 = 16;\npub const STOP_17: u32 = 17;\npub const STOP_18: u32 = 18;\npub const STOP_19: u32 = 19;\npub const STOP_20: u32 = 20;\npub const STOP_21: u32 = 21;\npub const STOP_22: u32 = 22;\npub const STOP_23: u32 = 23;\npub const STOP_24: u32 = 24;\npub const STOP_25: u32 = 25;\npub const STOP_26: u32 = 26;\npub const STOP_27: u32 = 27;\npub const STOP_28: u32 = 28;\npub const STOP_29: u32 = 29;\npub const STOP_30: u32 = 30;\npub const STOP_31: u32 = 31;\npub const STOP_32: u32 = 32;\npub const STOP_33: u32 = 33;\npub const STOP_34: u32 = 34;\npub const STOP_35: u32 = 35;\npub const STOP_36: u32 = 36;\npub const STOP_37: u32 = 37;\npub const STOP_38: u32 = 38;\npub const STOP_39: u32 = 39;\npub const STOP_40: u32 = 40;\npub const STOP_41: u32 = 41;\npub const STOP_42: u32 = 42;\npub const STOP_43: u32 = 43;\npub const STOP_44: u32 = 44;\npub const STOP_45: u32 = 45;\npub const STOP_46: u32 = 46;\npub const STOP_47: u32 = 47;\npub const STOP_48: u32 = 48;\npub const STOP_49: u32 = 49;\npub const STOP_50: u32 = 50;\npub const STOP_51: u32 = 51;\npub const STOP_52: u32 = 52;\npub const STOP_53: u32 = 53;\npub const STOP_54: u32 = 54;\npub const STOP_55: u32 = 55;\npub const STOP_56: u32 = 56;\npub const STOP_57: u32 = 57;\npub const STOP_58: u32 = 58;\npub const STOP_59: u32 = 59;\npub const JOURNEY_MILESTONE: &str = \"line 60\";\npub const STOP_61: u32 = 61;\npub const STOP_62: u32 = 62;\npub const STOP_63: u32 = 63;\npub const STOP_64: u32 = 64;\npub const STOP_65: u32 = 65;\npub const STOP_66: u32 = 66;\npub const STOP_67: u32 = 67;\npub const STOP_68: u32 = 68;\npub const STOP_69: u32 = 69;\npub const STOP_70: u32 = 70;\npub const STOP_71: u32 = 71;\npub const STOP_72: u32 = 72;\n",
+          "newContent": "pub const JOURNEY_START: &str = \"line 01 · 出发\";\npub const STOP_02: u32 = 2;\npub const STOP_03: u32 = 3;\npub const STOP_04: u32 = 4;\npub const STOP_05: u32 = 5;\npub const STOP_06: u32 = 6;\npub const STOP_07: u32 = 7;\npub const STOP_08: u32 = 8;\npub const STOP_09: u32 = 9;\npub const STOP_10: u32 = 10;\npub const STOP_11: u32 = 11;\npub const STOP_12: u32 = 12;\npub const STOP_13: u32 = 13;\npub const STOP_14: u32 = 14;\npub const STOP_15: u32 = 15;\npub const STOP_16: u32 = 16;\npub const STOP_17: u32 = 17;\npub const STOP_18: u32 = 18;\npub const STOP_19: u32 = 19;\npub const STOP_20: u32 = 20;\npub const STOP_21: u32 = 21;\npub const STOP_22: u32 = 22;\npub const STOP_23: u32 = 23;\npub const STOP_24: u32 = 24;\npub const STOP_25: u32 = 25;\npub const STOP_26: u32 = 26;\npub const STOP_27: u32 = 27;\npub const STOP_28: u32 = 28;\npub const STOP_29: u32 = 29;\npub const STOP_30: u32 = 30;\npub const STOP_31: u32 = 31;\npub const STOP_32: u32 = 32;\npub const STOP_33: u32 = 33;\npub const STOP_34: u32 = 34;\npub const STOP_35: u32 = 35;\npub const STOP_36: u32 = 36;\npub const STOP_37: u32 = 37;\npub const STOP_38: u32 = 38;\npub const STOP_39: u32 = 39;\npub const STOP_40: u32 = 40;\npub const STOP_41: u32 = 41;\npub const STOP_42: u32 = 42;\npub const STOP_43: u32 = 43;\npub const STOP_44: u32 = 44;\npub const STOP_45: u32 = 45;\npub const STOP_46: u32 = 46;\npub const STOP_47: u32 = 47;\npub const STOP_48: u32 = 48;\npub const STOP_49: u32 = 49;\npub const STOP_50: u32 = 50;\npub const STOP_51: u32 = 51;\npub const STOP_52: u32 = 52;\npub const STOP_53: u32 = 53;\npub const STOP_54: u32 = 54;\npub const STOP_55: u32 = 55;\npub const STOP_56: u32 = 56;\npub const STOP_57: u32 = 57;\npub const STOP_58: u32 = 58;\npub const STOP_59: u32 = 59;\npub const JOURNEY_MILESTONE: &str = \"line 60 · 里程碑\";\npub const STOP_61: u32 = 61;\npub const STOP_62: u32 = 62;\npub const STOP_63: u32 = 63;\npub const STOP_64: u32 = 64;\npub const STOP_65: u32 = 65;\npub const STOP_66: u32 = 66;\npub const STOP_67: u32 = 67;\npub const STOP_68: u32 = 68;\npub const STOP_69: u32 = 69;\npub const STOP_70: u32 = 70;\npub const STOP_71: u32 = 71;\npub const STOP_72: u32 = 72;\n",
+          "language": "rust",
+          "included": true,
+          "mode": "inherit"
+        }
+      ],
+      "contextFiles": [],
+      "treeBefore": [
+        "src/walkthrough.rs"
+      ],
+      "treeAfter": [
+        "src/walkthrough.rs"
+      ],
+      "omitted": [],
+      "typingMode": "auto",
+      "typingSpeed": 60,
+      "zoomScale": null,
+      "deleteSpeed": null,
+      "deleteMode": null,
+      "pauseMode": "hunk",
+      "focusLens": true
+    }
+  ],
+  "theme": "progslide",
+  "appearance": "dark",
+  "defaults": {
+    "typingSpeed": 10,
+    "zoomScale": 1.2,
+    "deleteSpeed": 20,
+    "deleteMode": "block"
+  },
+  "behaviorVersion": 3
+}

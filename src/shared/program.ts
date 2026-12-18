@@ -115,6 +115,11 @@ export type TextAction = { type: 'text-reveal-set'; unitId: string; count: numbe
 
 export type ProgramAction = CommitAction | TerminalAction | TextAction;
 
+/** Time for the code viewport's eased camera move to reach a newly focused hunk. */
+export const CODE_CAMERA_SCROLL_MS = 900;
+/** Extra breathing room after the move completes, before typing begins. */
+export const CODE_CAMERA_SETTLE_PAD_MS = 160;
+
 /** What caused a Space gate. Pause modes are user-selectable; transitions are built in. */
 export type GateKind = PauseMode | 'switch' | 'lifecycle' | 'text';
 
@@ -649,6 +654,13 @@ export function buildCommitProgram(
             label: `聚焦 Hunk ${hunk.index + 1}/${diff.hunks.length}`,
           });
           steps.push({ duration: 340, label: `放大 Hunk ${hunk.index + 1}/${diff.hunks.length}` });
+          // Finish the eased camera move (and zoom growth) before any typing
+          // starts. The scroll starts with the focus-hunk action above; this
+          // wait covers the full camera duration plus a small safety margin.
+          steps.push({
+            duration: Math.max(0, CODE_CAMERA_SCROLL_MS - 340 + CODE_CAMERA_SETTLE_PAD_MS),
+            label: '镜头对准后开始输入',
+          });
         }
         const at = block.oldStart + shift;
         const smartEdit = block.deleted.length > 0 && block.deleted.length === block.inserted.length;

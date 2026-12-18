@@ -507,7 +507,22 @@ try {
   await page.waitForSelector('.editor-stage-frame .code-line.in-focus-hunk', { timeout: 7000 });
   await page.waitForSelector('.editor-stage-frame .code-line.is-focus', { timeout: 7000 });
   await page.waitForSelector('.editor-stage-frame .code-caret', { timeout: 7000 });
-  await page.waitForTimeout(220);
+  await page.waitForFunction(
+    () => {
+      const row = document.querySelector('.editor-stage-frame .code-line.is-focus');
+      return !!row && parseFloat(getComputedStyle(row).fontSize) >= 16;
+    },
+    null,
+    { timeout: 4000 },
+  );
+  await page.waitForFunction(
+    () => {
+      const text = document.querySelector('.editor-stage-frame .code-line.is-cursor .code-text')?.textContent ?? '';
+      return text.replaceAll('\u200b', '').length > 0;
+    },
+    null,
+    { timeout: 4000 },
+  );
   const focusMetrics = await page.evaluate(() => {
     const row = document.querySelector('.editor-stage-frame .code-line.is-focus');
     const viewport = document.querySelector('.editor-stage-frame .code-viewport');
@@ -1356,25 +1371,15 @@ try {
       lastScrollTop: -1,
       scrollDirection: 0,
       scrollReversals: 0,
+      typingScrollChanges: 0,
+      lastTypingTop: -1,
     };
     window.__scrollCheck = state;
     const sample = () => {
       const row = document.querySelector('.editor-stage-frame .code-line.is-focus');
       const viewport = document.querySelector('.editor-stage-frame .code-viewport');
-      if (document.querySelector('.preview-transport.is-active') && row && viewport) {
-        const rr = row.getBoundingClientRect();
+      if (document.querySelector('.preview-transport.is-active') && viewport) {
         const vr = viewport.getBoundingClientRect();
-        state.checks++;
-        if (rr.top < vr.top - 0.5 || rr.bottom > vr.bottom + 0.5) {
-          state.failures++;
-          state.firstFailure ??= {
-            top: rr.top,
-            bottom: rr.bottom,
-            viewTop: vr.top,
-            viewBottom: vr.bottom,
-            scrollTop: viewport.scrollTop,
-          };
-        }
         state.maxScrollTop = Math.max(state.maxScrollTop, viewport.scrollTop);
         const top = Math.round(viewport.scrollTop);
         if (state.lastScrollTop >= 0 && top !== state.lastScrollTop) {
@@ -1387,24 +1392,47 @@ try {
           }
         }
         state.lastScrollTop = top;
-        // Whenever the focused hunk is small enough to fit, prefer showing all
-        // of its changed rows (the active line is necessarily among them).
-        const hunkRows = [...document.querySelectorAll('.editor-stage-frame .code-line.in-focus-hunk')];
-        if (hunkRows.length > 0) {
-          state.hunkChecks++;
-          const rects = hunkRows.map((hunkRow) => hunkRow.getBoundingClientRect());
-          const hunkTop = Math.min(...rects.map((rect) => rect.top));
-          const hunkBottom = Math.max(...rects.map((rect) => rect.bottom));
-          if (hunkTop < vr.top - 0.5 || hunkBottom > vr.bottom + 0.5) {
-            state.hunkFailures++;
-            state.firstHunkFailure ??= {
-              hunkTop,
-              hunkBottom,
+        if (row) {
+          const rr = row.getBoundingClientRect();
+          state.checks++;
+          // Once the active (typing) line is shown, the camera must be fully
+          // settled: no further scroll animation is allowed during typing.
+          if (state.lastTypingTop >= 0 && top !== state.lastTypingTop) state.typingScrollChanges++;
+          state.lastTypingTop = top;
+          if (rr.top < vr.top - 0.5 || rr.bottom > vr.bottom + 0.5) {
+            state.failures++;
+            state.firstFailure ??= {
+              focusText: row.querySelector('.code-text')?.textContent?.slice(0, 70) ?? '',
+              hunkRows: document.querySelectorAll('.editor-stage-frame .code-line.in-focus-hunk').length,
+              stepLabel: document.querySelector('.preview-step-label')?.textContent ?? '',
+              top: rr.top,
+              bottom: rr.bottom,
               viewTop: vr.top,
               viewBottom: vr.bottom,
-              rows: hunkRows.length,
+              scrollTop: viewport.scrollTop,
             };
           }
+          // Whenever the focused hunk is small enough to fit, prefer showing all
+          // of its changed rows (the active line is necessarily among them).
+          const hunkRows = [...document.querySelectorAll('.editor-stage-frame .code-line.in-focus-hunk')];
+          if (hunkRows.length > 0) {
+            state.hunkChecks++;
+            const rects = hunkRows.map((hunkRow) => hunkRow.getBoundingClientRect());
+            const hunkTop = Math.min(...rects.map((rect) => rect.top));
+            const hunkBottom = Math.max(...rects.map((rect) => rect.bottom));
+            if (hunkTop < vr.top - 0.5 || hunkBottom > vr.bottom + 0.5) {
+              state.hunkFailures++;
+              state.firstHunkFailure ??= {
+                hunkTop,
+                hunkBottom,
+                viewTop: vr.top,
+                viewBottom: vr.bottom,
+                rows: hunkRows.length,
+              };
+            }
+          }
+        } else {
+          state.lastTypingTop = -1;
         }
       }
       requestAnimationFrame(sample);
@@ -1440,6 +1468,11 @@ try {
     scrollResult.scrollReversals,
     0,
     `the scroll easing must not overshoot and bounce back: ${JSON.stringify(scrollResult)}`,
+  );
+  assert.equal(
+    scrollResult.typingScrollChanges,
+    0,
+    `the camera must settle before typing and stay fixed while the active line is shown: ${JSON.stringify(scrollResult)}`,
   );
   assert.equal(await page.locator('.editor-stage-frame .code-line').count(), 96);
   await page.screenshot({ path: path.join(OUT, '13-long-file-scroll.png') });

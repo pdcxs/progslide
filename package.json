@@ -17,9 +17,10 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:server": "node --test server/git.test.mjs",
-    "pretest:e2e": "node scripts/build-demo.mjs",
+    "pretest:e2e": "node scripts/build-demo.mjs && node scripts/build-long-jump-demo.mjs",
     "test:e2e": "node tests/e2e.mjs",
-    "demo": "node scripts/build-demo.mjs"
+    "demo": "node scripts/build-demo.mjs && node scripts/build-long-jump-demo.mjs",
+    "demo:long-jump": "node scripts/build-long-jump-demo.mjs"
   },
   "dependencies": {
     "@fontsource-variable/jetbrains-mono": "^5.3.1",

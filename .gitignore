@@ -8,3 +8,4 @@ test-results/
 .npm-cache/
 .tmp-gitcheck/
 /demo/pulse-source/.git/
+/demo/long-jump-source/.git/

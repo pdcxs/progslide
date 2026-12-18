@@ -414,6 +414,7 @@ export function DeckPlayer({ project, startIndex = 0, onExit, standalone = false
               appearance={project.appearance}
               defaults={project.defaults}
               fonts={project.fonts}
+              playbackSpeed={playback.speed}
             />
           </StageFrame>
         </div>

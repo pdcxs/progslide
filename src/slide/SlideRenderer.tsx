@@ -39,6 +39,7 @@ import type { Appearance, ThemeFamilyId } from '../shared/themes';
 import { DEFAULT_APPEARANCE, DEFAULT_THEME, themeCssVars } from '../shared/themes';
 import { fileStatusLabel } from '../shared/defaults';
 import {
+  CODE_CAMERA_SCROLL_MS,
   activeTreePath,
   baseName,
   includedFiles,
@@ -78,6 +79,8 @@ export interface SlideRendererProps {
   appearance?: Appearance;
   defaults?: AnimationDefaults;
   fonts?: ProjectFonts;
+  /** Playback speed multiplier from the preview/deck transport. */
+  playbackSpeed?: number;
 }
 
 function pad2(n: number): string {
@@ -107,6 +110,7 @@ export function SlideRenderer({
   appearance = DEFAULT_APPEARANCE,
   defaults = DEFAULT_ANIMATION_DEFAULTS,
   fonts,
+  playbackSpeed = 1,
 }: SlideRendererProps) {
   let body: ReactNode;
   switch (slide.kind) {
@@ -120,6 +124,7 @@ export function SlideRenderer({
           selectedContextPath={selectedContextPath}
           onSelectContextFile={onSelectContextFile}
           defaults={defaults}
+          playbackSpeed={playbackSpeed}
         />
       );
       break;
@@ -184,6 +189,7 @@ function CommitView({
   selectedContextPath,
   onSelectContextFile,
   defaults,
+  playbackSpeed,
 }: {
   slide: CommitSlide;
   snapshot: CommitSnapshot;
@@ -192,6 +198,7 @@ function CommitView({
   selectedContextPath?: string | null;
   onSelectContextFile?: (path: string) => void;
   defaults: AnimationDefaults;
+  playbackSpeed: number;
 }) {
   const files = useMemo(() => includedFiles(slide), [slide]);
   const extraFiles = useMemo<ExtraViewFile[]>(() => {
@@ -244,6 +251,7 @@ function CommitView({
     duration: number;
   } | null>(null);
   const scrollIgnoreUntilRef = useRef(0);
+  const cameraDurationMs = CODE_CAMERA_SCROLL_MS / Math.max(0.5, playbackSpeed);
   const focusLensOn = slide.focusLens !== false;
   const zoomScale = resolveZoomScale(slide, defaults);
   const activeHunk = focusLensOn && !activeExtra ? snapshot.focusHunk : null;
@@ -262,7 +270,22 @@ function CommitView({
       : index >= activeHunk.newStart && index < activeHunk.newEnd;
   };
   const hunkFirstLine = activeHunk ? snapshot.lines.find(lineInHunk) : undefined;
-  const scrollTargetId = activeExtra ? null : snapshot.focusLineId ?? hunkFirstLine?.id ?? null;
+  // Insertion-only hunks have no old row to scroll to yet. Aim at the nearest
+  // existing neighbour so the camera can travel there *before* typing begins;
+  // the first inserted line then appears inside the already-settled viewport.
+  const hunkAnchor = activeHunk
+    ? (snapshot.lines.find((line) => line.id === `o${activeHunk.oldStart - 1}`)?.id ??
+      snapshot.lines.find((line) => line.id === `o${activeHunk.oldStart}`)?.id ??
+      snapshot.lines[Math.min(snapshot.lines.length - 1, activeHunk.oldStart)]?.id ??
+      snapshot.lines[Math.min(snapshot.lines.length - 1, activeHunk.oldStart - 1)]?.id ??
+      null)
+    : null;
+  const scrollTargetId = activeExtra ? null : snapshot.focusLineId ?? hunkFirstLine?.id ?? hunkAnchor;
+  const cameraEnabled = focusLensOn && !!activeHunk && !activeExtra;
+  const cameraKey =
+    cameraEnabled && activeHunk
+      ? `hunk:${activeHunk.index}:${activeHunk.oldStart}:${activeHunk.oldEnd}:${activeHunk.newStart}:${activeHunk.newEnd}`
+      : '';
   const activeTabKey = activeExtra ? `extra:${activeExtra.path}` : activeChanged ? `file:${activeIndex}` : '';
   const headline = slide.headline || slide.commit.subject || 'Git 提交';
   const titleSize = headline.length > 112 ? 24 : headline.length > 72 ? 28 : headline.length > 46 ? 32 : 36;
@@ -334,70 +357,67 @@ function CommitView({
 
   useLayoutEffect(() => {
     const v = viewportRef.current;
+    const isNewCamera = cameraEnabled && prevFocusRef.current !== cameraKey;
+    prevFocusRef.current = cameraEnabled ? cameraKey : null;
     if (!v || !scrollTargetId) return;
     let disposed = false;
     const maxScrollTop = () => Math.max(0, v.scrollHeight - v.clientHeight);
-    const scrollInstantly = (next: number) => {
-      if (scrollAnimRef.current !== null) {
-        cancelAnimationFrame(scrollAnimRef.current.frame);
+    const cancelActiveScroll = () => {
+      const active = scrollAnimRef.current;
+      if (active) {
+        cancelAnimationFrame(active.frame);
         scrollAnimRef.current = null;
       }
-      v.scrollTop = Math.max(0, Math.min(maxScrollTop(), next));
-      scrollIgnoreUntilRef.current = performance.now() + 90;
     };
-    const animateScrollTo = (target: number, duration: number) => {
+    const scrollInstantly = (next: number) => {
+      cancelActiveScroll();
+      v.scrollTop = Math.max(0, Math.min(maxScrollTop(), next));
+      scrollIgnoreUntilRef.current = performance.now() + 100;
+    };
+    const startCameraTo = (target: number) => {
       const to = Math.max(0, Math.min(maxScrollTop(), target));
       const from = v.scrollTop;
-      if (Math.abs(to - from) < 0.5) return;
       const active = scrollAnimRef.current;
-      // Character-by-character renders retarget the same place repeatedly.
-      // Let the current in-out animation finish instead of restarting it and
-      // producing a stutter at max speed.
-      if (active && Math.abs(active.to - to) <= 3) return;
-      if (active) cancelAnimationFrame(active.frame);
+      // Zoom growth and ResizeObserver may refine the destination while the
+      // camera is already in flight. Update the destination in place: never
+      // restart the easing while typing is about to begin.
+      if (active) {
+        active.to = to;
+        return;
+      }
+      if (Math.abs(to - from) < 0.5) return;
       const startedAt = performance.now();
-      scrollIgnoreUntilRef.current = startedAt + duration + 220;
-      const animation = { frame: 0, from, to, startedAt, duration };
+      const animation = { frame: 0, from, to, startedAt, duration: cameraDurationMs };
+      scrollIgnoreUntilRef.current = startedAt + cameraDurationMs + 220;
       const tick = (now: number) => {
         if (scrollAnimRef.current !== animation) return;
-        const progress = Math.min(1, (now - startedAt) / duration);
+        const progress = Math.min(1, (now - startedAt) / cameraDurationMs);
         // Cubic ease-in-out: start from rest, accelerate gently, then decelerate
         // smoothly into the destination without any overshoot or rebound.
         const eased = progress < 0.5 ? 4 * progress ** 3 : 1 - (-2 * progress + 2) ** 3 / 2;
-        v.scrollTop = from + (to - from) * eased;
+        v.scrollTop = from + (animation.to - from) * eased;
         scrollIgnoreUntilRef.current = Math.max(scrollIgnoreUntilRef.current, now + 140);
         if (progress < 1) {
           animation.frame = requestAnimationFrame(tick);
         } else {
-          v.scrollTop = to;
+          v.scrollTop = animation.to;
           if (scrollAnimRef.current === animation) scrollAnimRef.current = null;
         }
       };
       animation.frame = requestAnimationFrame(tick);
       scrollAnimRef.current = animation;
     };
-    const keepVisible = (recenter: boolean) => {
-      if (disposed) return;
-      const row = v.querySelector<HTMLElement>(`[data-line-id="${scrollTargetId}"]`);
-      if (!row) return;
-      let rr = row.getBoundingClientRect();
+    let cameraStarted = false;
+    const cameraTargetFor = (row: HTMLElement): number | null => {
+      const rr = row.getBoundingClientRect();
       const vr = v.getBoundingClientRect();
       const topPad = 30;
       const bottomPad = 46;
-      if (vr.height <= 0 || rr.height <= 0) return;
-      // getBoundingClientRect is affected by the stage preview's scale, while
-      // scrollTop is in unscaled layout pixels. Convert before scrolling.
-      const scale = row.offsetHeight > 0 ? row.offsetHeight / rr.height : 1;
-      const minTop = vr.top + topPad;
-      const maxBottom = vr.bottom - bottomPad;
-      // Smooth scroll may never leave the active line off-screen. If it is
-      // already outside, make only the smallest immediate reveal first, then
-      // ease from that point to the comfortable reading position.
-      if (rr.bottom > maxBottom || rr.top < minTop) {
-        const delta = rr.bottom > maxBottom ? rr.bottom - maxBottom : rr.top - minTop;
-        scrollInstantly(v.scrollTop + delta / scale);
-        rr = row.getBoundingClientRect();
-      }
+      if (vr.height <= 0 || rr.height <= 0) return null;
+      // The stage is CSS-scaled while scrollTop is in layout pixels. Convert
+      // screen pixels to layout pixels (offsetHeight / rect.height > 1 when
+      // the artboard is scaled down), then multiply the delta.
+      const layoutPerScreen = row.offsetHeight > 0 ? row.offsetHeight / rr.height : 1;
       const hunkRows = Array.from(v.querySelectorAll<HTMLElement>('.code-line.in-focus-hunk'));
       const viewportHeight = vr.height;
       const available = viewportHeight - topPad - bottomPad;
@@ -411,33 +431,64 @@ function CommitView({
           // centered in the comfortable scroll area. This also keeps the
           // active line visible because it belongs to the hunk.
           const desiredTop = vr.top + topPad + (available - hunkHeight) / 2;
-          target = v.scrollTop + (firstRect.top - desiredTop) / scale;
+          target = v.scrollTop + (firstRect.top - desiredTop) * layoutPerScreen;
         } else {
           // A hunk taller than the viewport cannot fit; the active line wins.
           const desiredTop = vr.top + Math.min(118, Math.max(topPad, viewportHeight * 0.36));
-          target = v.scrollTop + (rr.top - desiredTop) / scale;
+          target = v.scrollTop + (rr.top - desiredTop) * layoutPerScreen;
         }
       } else {
         const desiredTop = vr.top + Math.min(118, Math.max(topPad, viewportHeight * 0.36));
-        target = v.scrollTop + (rr.top - desiredTop) / scale;
+        target = v.scrollTop + (rr.top - desiredTop) * layoutPerScreen;
       }
-      const distance = Math.abs(target - v.scrollTop);
-      // Deliberately generous timing gives an audience time to follow the move.
-      // New focus targets ease for ~0.8–1.15s; small same-line follow moves for
-      // ~0.5–0.85s. Both curves start and end at zero velocity.
-      const duration = recenter
-        ? Math.min(1150, Math.max(760, 620 + distance * 0.28))
-        : Math.min(850, Math.max(500, 360 + distance * 0.28));
-      animateScrollTo(target, duration);
+      return target;
     };
-    const isNewTarget = prevFocusRef.current !== scrollTargetId;
-    prevFocusRef.current = scrollTargetId;
-    // Layout effect: correct the scroll position before the browser paints the
-    // next typed character or the new Hunk size, so no frame paints off-screen.
-    keepVisible(isNewTarget);
-    const afterLayout = requestAnimationFrame(() => keepVisible(false));
+    const keepVisible = () => {
+      if (disposed) return;
+      const row = v.querySelector<HTMLElement>(`[data-line-id="${scrollTargetId}"]`);
+      if (!row) return;
+      if (cameraEnabled) {
+        if (isNewCamera) {
+          if (!cameraStarted) {
+            cameraStarted = true;
+            const target = cameraTargetFor(row);
+            if (target !== null) startCameraTo(target);
+            return;
+          }
+          if (scrollAnimRef.current !== null) {
+            const target = cameraTargetFor(row);
+            if (target !== null) startCameraTo(target);
+            return;
+          }
+          // The camera has finished for this Hunk. Fall through: from here
+          // until the next focus-hunk the viewport is locked (typing phase).
+        } else if (scrollAnimRef.current !== null) {
+          const target = cameraTargetFor(row);
+          if (target !== null) startCameraTo(target);
+          return;
+        }
+      }
+      // Typing phase: the camera is deliberately FIXED. Only if the active
+      // line would actually leave the safe area (a Hunk taller than the
+      // viewport) reveal it with the smallest instant nudge — never animate
+      // while typing.
+      const rr = row.getBoundingClientRect();
+      const vr = v.getBoundingClientRect();
+      if (vr.height <= 0 || rr.height <= 0) return;
+      const layoutPerScreen = row.offsetHeight > 0 ? row.offsetHeight / rr.height : 1;
+      const minTop = vr.top + 30;
+      const maxBottom = vr.bottom - 46;
+      if (rr.bottom > maxBottom || rr.top < minTop) {
+        const delta = rr.bottom > maxBottom ? rr.bottom - maxBottom : rr.top - minTop;
+        scrollInstantly(v.scrollTop + delta * layoutPerScreen);
+      }
+    };
+    // Camera move runs before any typing action (the program inserts a settle
+    // step after focus/zoom), so the viewport is already fixed when characters start.
+    keepVisible();
+    const afterLayout = requestAnimationFrame(() => keepVisible());
     const row = v.querySelector<HTMLElement>(`[data-line-id="${scrollTargetId}"]`);
-    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => keepVisible(false)) : null;
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => keepVisible()) : null;
     if (observer) {
       observer.observe(v);
       if (row) observer.observe(row);
@@ -446,16 +497,13 @@ function CommitView({
     // or scrollbar drag cancels it and brings the active line back.
     const onScroll = () => {
       if (performance.now() < scrollIgnoreUntilRef.current) return;
-      if (scrollAnimRef.current !== null) {
-        cancelAnimationFrame(scrollAnimRef.current.frame);
-        scrollAnimRef.current = null;
-      }
-      keepVisible(false);
+      cancelActiveScroll();
+      keepVisible();
     };
     v.addEventListener('scroll', onScroll, { passive: true });
     const timers = [
-      window.setTimeout(() => keepVisible(false), 180),
-      window.setTimeout(() => keepVisible(false), 420),
+      window.setTimeout(keepVisible, 180),
+      window.setTimeout(keepVisible, 420),
     ];
     return () => {
       disposed = true;
@@ -464,7 +512,16 @@ function CommitView({
       v.removeEventListener('scroll', onScroll);
       for (const timer of timers) window.clearTimeout(timer);
     };
-  }, [scrollTargetId, focusTextLength, snapshot.lines.length, snapshot.activeFileIndex, activeHunk?.index, zoomScale]);
+  }, [
+    cameraEnabled,
+    cameraKey,
+    scrollTargetId,
+    focusTextLength,
+    snapshot.lines.length,
+    snapshot.activeFileIndex,
+    zoomScale,
+    cameraDurationMs,
+  ]);
 
   // Keep the active file tab inside the horizontal tab strip. The file tree
   // independently keeps its active row visible while files are added/switched.

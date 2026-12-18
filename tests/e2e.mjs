@@ -1144,6 +1144,8 @@ try {
   await page.evaluate(() => {
     const samples = [];
     window.__textRevealSamples = samples;
+    const motion = { quoteTops: [] };
+    window.__textRevealMotion = motion;
     let active = false;
     const tick = () => {
       if (document.querySelector('.preview-transport.is-active')) active = true;
@@ -1151,6 +1153,11 @@ try {
         samples.push(
           [...document.querySelectorAll('.editor-stage-frame .md-list li')].map((li) => li.textContent ?? ''),
         );
+        const quote = document.querySelector('.editor-stage-frame .md-quote');
+        if (quote) {
+          const top = Math.round(quote.getBoundingClientRect().top * 2) / 2;
+          if (motion.quoteTops[motion.quoteTops.length - 1] !== top) motion.quoteTops.push(top);
+        }
       }
       requestAnimationFrame(tick);
     };
@@ -1165,6 +1172,12 @@ try {
   assert.equal(await page.locator('.editor-stage-frame .md-list').count(), 0, 'checked list items start hidden');
   assert.equal(await page.locator('.editor-stage-frame .content-title').innerText(), 'E2E 自定义卡片');
   assert.equal(await page.locator('.editor-stage-frame .md-quote').count(), 1, 'unchecked quote is visible from the start');
+  // Let the slide-up entrance finish so the sampled quote motion is purely the
+  // reflow motion caused by the revealed list, not the entrance transform.
+  await page.waitForTimeout(800);
+  await page.evaluate(() => {
+    window.__textRevealMotion.quoteTops = [];
+  });
   await page.keyboard.press('Space');
   await page.waitForFunction(
     () => document.querySelector('.preview-step-label')?.textContent?.includes('文本第 2 项'),
@@ -1172,6 +1185,10 @@ try {
     { timeout: 6000 },
   );
   const revealSamples = await page.evaluate(() => window.__textRevealSamples);
+  const revealMotion = await page.evaluate(() => window.__textRevealMotion);
+  const quoteTops = revealMotion.quoteTops;
+  assert.ok(quoteTops.length >= 4, `other paragraphs should move through eased intermediate positions: ${JSON.stringify(quoteTops)}`);
+  assert.ok(quoteTops[quoteTops.length - 1] > quoteTops[0] + 4, `the quote should be pushed down by the revealed list: ${JSON.stringify(quoteTops)}`);
   assert.ok(
     revealSamples.some((items) => items.length === 1 && items[0].length > 0 && items[0].length < Array.from('加粗的文字').length),
     `typing effect should expose partial first list item text: ${JSON.stringify(revealSamples.slice(0, 12))}`,

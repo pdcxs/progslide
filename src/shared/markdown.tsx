@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from 'react';
+import { Fragment, useLayoutEffect, useRef, type ReactNode } from 'react';
 import katex from 'katex';
 import { markdownPlainText, parseMarkdownBlocks, type MarkdownBlock } from './markdownBlocks';
 
@@ -93,11 +93,15 @@ function sliceChars(text: string, count: number): string {
   return Array.from(text).slice(0, count).join('');
 }
 
-function renderMarkdownBlocks(blocks: MarkdownBlock[], visible?: VisibleTextUnits): ReactNode[] {
+function renderMarkdownBlocks(
+  blocks: MarkdownBlock[],
+  visible?: VisibleTextUnits,
+  motion = true,
+): ReactNode[] {
   const out: ReactNode[] = [];
   blocks.forEach((block, blockIndex) => {
     if (block.type === 'hr') {
-      out.push(<hr className="md-hr" key={block.id} />);
+      out.push(<hr className="md-hr" key={block.id} data-md-key={motion ? block.id : undefined} />);
       return;
     }
     if (block.type === 'list') {
@@ -109,7 +113,7 @@ function renderMarkdownBlocks(blocks: MarkdownBlock[], visible?: VisibleTextUnit
         if (count <= 0) return;
         const full = count >= total;
         visibleItems.push(
-          <li key={item.id} value={block.ordered ? idx + 1 : undefined}>
+          <li key={item.id} value={block.ordered ? idx + 1 : undefined} data-md-key={motion ? item.id : undefined}>
             {full ? (
               inline(item.text, `li${blockIndex}-${idx}`)
             ) : (
@@ -144,7 +148,7 @@ function renderMarkdownBlocks(blocks: MarkdownBlock[], visible?: VisibleTextUnit
       if (count <= 0) return;
       const full = count >= total;
       out.push(
-        <pre className="md-code-block" key={block.id} data-lang={block.lang || undefined}>
+        <pre className="md-code-block" key={block.id} data-lang={block.lang || undefined} data-md-key={motion ? block.id : undefined}>
           <code>
             {full ? plain : sliceChars(plain, count)}
             {!full && <span className="md-type-caret" aria-hidden="true" />}
@@ -163,12 +167,13 @@ function renderMarkdownBlocks(blocks: MarkdownBlock[], visible?: VisibleTextUnit
           <div
             className="md-math-block"
             key={block.id}
+            data-md-key={motion ? block.id : undefined}
             dangerouslySetInnerHTML={{ __html: renderMath(block.text, true) }}
           />,
         );
       } else {
         out.push(
-          <div className="md-math-block md-typing" key={block.id}>
+          <div className="md-math-block md-typing" key={block.id} data-md-key={motion ? block.id : undefined}>
             {sliceChars(plain, count)}
             <span className="md-type-caret" aria-hidden="true" />
           </div>,
@@ -186,13 +191,13 @@ function renderMarkdownBlocks(blocks: MarkdownBlock[], visible?: VisibleTextUnit
       if (count <= 0) return;
       if (count >= total) {
         out.push(
-          <blockquote className="md-quote" key={block.id}>
-            {renderMarkdownBlocks(parseMarkdownBlocks(block.raw))}
+          <blockquote className="md-quote" key={block.id} data-md-key={motion ? block.id : undefined}>
+            {renderMarkdownBlocks(parseMarkdownBlocks(block.raw), undefined, false)}
           </blockquote>,
         );
       } else {
         out.push(
-          <blockquote className="md-quote md-typing" key={block.id}>
+          <blockquote className="md-quote md-typing" key={block.id} data-md-key={motion ? block.id : undefined}>
             {sliceChars(plain, count)}
             <span className="md-type-caret" aria-hidden="true" />
           </blockquote>,
@@ -206,12 +211,12 @@ function renderMarkdownBlocks(blocks: MarkdownBlock[], visible?: VisibleTextUnit
       const count = countFor(visible, block.id, total);
       if (count <= 0) return;
       if (count >= total) {
-        out.push(renderHeading(block, blockIndex));
+        out.push(renderHeading(block, blockIndex, motion));
       } else {
         const level = Math.min(4, block.level);
         const Tag = (`h${level}` as 'h1' | 'h2' | 'h3' | 'h4');
         out.push(
-          <Tag className={`md-h md-h${level} md-typing`} key={block.id}>
+          <Tag className={`md-h md-h${level} md-typing`} key={block.id} data-md-key={motion ? block.id : undefined}>
             {sliceChars(plain, count)}
             <span className="md-type-caret" aria-hidden="true" />
           </Tag>,
@@ -226,13 +231,13 @@ function renderMarkdownBlocks(blocks: MarkdownBlock[], visible?: VisibleTextUnit
     if (count <= 0) return;
     if (count >= total) {
       out.push(
-        <p className="md-p" key={block.id}>
+        <p className="md-p" key={block.id} data-md-key={motion ? block.id : undefined}>
           {inline(block.text, `p${blockIndex}`)}
         </p>,
       );
     } else {
       out.push(
-        <p className="md-p md-typing" key={block.id}>
+        <p className="md-p md-typing" key={block.id} data-md-key={motion ? block.id : undefined}>
           {sliceChars(plain, count)}
           <span className="md-type-caret" aria-hidden="true" />
         </p>,
@@ -242,11 +247,15 @@ function renderMarkdownBlocks(blocks: MarkdownBlock[], visible?: VisibleTextUnit
   return out;
 }
 
-function renderHeading(block: Extract<MarkdownBlock, { type: 'heading' }>, blockIndex: number): ReactNode {
+function renderHeading(
+  block: Extract<MarkdownBlock, { type: 'heading' }>,
+  blockIndex: number,
+  motion = true,
+): ReactNode {
   const level = Math.min(4, block.level);
   const Tag = (`h${level}` as 'h1' | 'h2' | 'h3' | 'h4');
   return (
-    <Tag className={`md-h md-h${level}`} key={block.id}>
+    <Tag className={`md-h md-h${level}`} key={block.id} data-md-key={motion ? block.id : undefined}>
       {inline(block.text, `h${blockIndex}`)}
     </Tag>
   );
@@ -254,6 +263,28 @@ function renderHeading(block: Extract<MarkdownBlock, { type: 'heading' }>, block
 
 export function renderMarkdown(source: string, visible?: VisibleTextUnits): ReactNode[] {
   return renderMarkdownBlocks(parseMarkdownBlocks(source), visible);
+}
+
+interface MarkdownLayoutBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+function markdownLayoutBox(el: HTMLElement, root: HTMLElement): MarkdownLayoutBox {
+  // offset* ignores CSS transforms, so in-flight FLIP animations never pollute
+  // the next layout measurement. Accumulate the offsetParent chain to get a
+  // stable position in layout pixels (the artboard itself may be scaled).
+  let x = 0;
+  let y = 0;
+  let node: HTMLElement | null = el;
+  while (node && node !== root) {
+    x += node.offsetLeft;
+    y += node.offsetTop;
+    node = node.offsetParent as HTMLElement | null;
+  }
+  return { x, y, w: el.offsetWidth, h: el.offsetHeight };
 }
 
 export function MarkdownView({
@@ -265,5 +296,96 @@ export function MarkdownView({
   className?: string;
   visibleChars?: VisibleTextUnits;
 }) {
-  return <div className={`md-body ${className}`}>{renderMarkdown(source, visibleChars)}</div>;
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const layoutRef = useRef<Map<string, MarkdownLayoutBox> | null>(null);
+  const animationsRef = useRef<Animation[]>([]);
+
+  useLayoutEffect(() => {
+    const root = bodyRef.current;
+    if (!root) return;
+    const nodes = Array.from(root.querySelectorAll<HTMLElement>('[data-md-key]'));
+    const next = new Map<string, MarkdownLayoutBox>();
+    for (const node of nodes) {
+      const key = node.dataset.mdKey;
+      if (key) next.set(key, markdownLayoutBox(node, root));
+    }
+    const previous = layoutRef.current;
+    if (previous === null) {
+      layoutRef.current = next;
+      return;
+    }
+    let changed = next.size !== previous.size;
+    if (!changed) {
+      for (const [key, box] of next) {
+        const before = previous.get(key);
+        if (
+          !before ||
+          Math.abs(before.x - box.x) > 0.01 ||
+          Math.abs(before.y - box.y) > 0.01 ||
+          Math.abs(before.w - box.w) > 0.01 ||
+          Math.abs(before.h - box.h) > 0.01
+        ) {
+          changed = true;
+          break;
+        }
+      }
+    }
+    if (!changed) return;
+
+    // FLIP: capture the current visual positions, cancel our old transforms and
+    // measure the freshly committed layout. Existing blocks slide from their
+    // previous position to the new one; newly revealed blocks also fade in.
+    const visual = new Map<string, DOMRect>();
+    for (const node of nodes) {
+      const key = node.dataset.mdKey;
+      if (key) visual.set(key, node.getBoundingClientRect());
+    }
+    for (const animation of animationsRef.current) animation.cancel();
+    animationsRef.current = [];
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      layoutRef.current = next;
+      return;
+    }
+    for (const node of nodes) {
+      const key = node.dataset.mdKey;
+      if (!key) continue;
+      const before = previous.get(key);
+      const newRect = node.getBoundingClientRect();
+      if (before) {
+        const after = next.get(key);
+        const current = visual.get(key);
+        if (!after || !current) continue;
+        const layoutPerScreen = node.offsetHeight > 0 && newRect.height > 0 ? node.offsetHeight / newRect.height : 1;
+        // Old layout delta + any remaining transform from the previous animation
+        // gives a seamless hand-off when rapid typing updates retarget the motion.
+        const dx = before.x - after.x + (current.left - newRect.left) * layoutPerScreen;
+        const dy = before.y - after.y + (current.top - newRect.top) * layoutPerScreen;
+        if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+          const animation = node.animate(
+            [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0px, 0px)' }],
+            { duration: 380, easing: 'cubic-bezier(0.45, 0, 0.2, 1)' },
+          );
+          animation.id = `md-layout-${key}`;
+          animationsRef.current.push(animation);
+        }
+      } else {
+        const animation = node.animate(
+          [
+            { opacity: 0, transform: 'translateY(10px)' },
+            { opacity: 1, transform: 'translateY(0px)' },
+          ],
+          { duration: 320, easing: 'cubic-bezier(0.45, 0, 0.2, 1)' },
+        );
+        animation.id = `md-enter-${key}`;
+        animationsRef.current.push(animation);
+      }
+    }
+    layoutRef.current = next;
+  }, [source, visibleChars]);
+
+  return (
+    <div className={`md-body ${className}`} ref={bodyRef}>
+      {renderMarkdown(source, visibleChars)}
+    </div>
+  );
 }

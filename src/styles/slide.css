@@ -1095,7 +1095,8 @@
   font-weight: 700;
 }
 
-.terminal-typed {
+.terminal-typed,
+.terminal-history-text {
   min-width: 0;
   color: var(--th-text);
   font-weight: 600;
@@ -1116,6 +1117,19 @@
 
 .terminal-output {
   margin-top: 8px;
+}
+
+.terminal-history-command {
+  margin-top: 12px;
+}
+
+.terminal-history-command:first-child {
+  margin-top: 0;
+}
+
+.terminal-history-output {
+  margin-top: 4px;
+  opacity: 0.86;
 }
 
 .terminal-output-line {

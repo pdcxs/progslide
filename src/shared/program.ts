@@ -8,7 +8,7 @@ import {
   type TerminalSlide,
   type TextSlide,
 } from './types';
-import { PAUSE_MODE_LABEL, clampTypingSpeed } from './types';
+import { PAUSE_MODE_LABEL, clampTypingSpeed, resolveTerminalCommands } from './types';
 import { DEFAULT_ANIMATION_DEFAULTS } from './types';
 import { computeFileDiff, splitLines, type FileDiff } from './diff';
 import { detectFunctions, findEnclosingFunction, functionKey } from './functions';
@@ -70,6 +70,11 @@ export interface CommitSnapshot {
 export interface TerminalSnapshot {
   kind: 'terminal';
   commandText: string;
+  /** Number of commands completed above the active prompt. */
+  completedCommands: number;
+  /** Visible output lines for the active command. */
+  activeOutputCount: number;
+  /** Total visible output lines across history and the active command. */
   outputCount: number;
   generatedCount: number;
 }
@@ -108,7 +113,8 @@ export type CommitAction =
 export type TerminalAction =
   | { type: 'terminal-command-char'; char: string }
   | { type: 'terminal-command-set'; text: string }
-  | { type: 'terminal-output-set'; count: number }
+  | { type: 'terminal-next-command' }
+  | { type: 'terminal-output-set'; count: number; base?: number }
   | { type: 'terminal-generated-set'; count: number };
 
 export type TextAction = { type: 'text-reveal-set'; unitId: string; count: number };
@@ -441,8 +447,14 @@ function applyTerminalAction(state: TerminalSnapshot, action: TerminalAction): T
       return { ...state, commandText: state.commandText + action.char };
     case 'terminal-command-set':
       return { ...state, commandText: action.text };
+    case 'terminal-next-command':
+      return { ...state, completedCommands: state.completedCommands + 1, commandText: '', activeOutputCount: 0 };
     case 'terminal-output-set':
-      return { ...state, outputCount: action.count };
+      return {
+        ...state,
+        outputCount: (action.base ?? 0) + action.count,
+        activeOutputCount: action.count,
+      };
     case 'terminal-generated-set':
       return { ...state, generatedCount: action.count };
   }
@@ -794,51 +806,77 @@ export function buildCommitProgram(
   };
 }
 
+function terminalFinalSnapshot(slide: TerminalSlide): TerminalSnapshot {
+  const commands = resolveTerminalCommands(slide);
+  const outputCounts = commands.map((entry) => splitOutputLines(entry.output).length);
+  const last = commands[commands.length - 1];
+  return {
+    kind: 'terminal',
+    commandText: last?.command ?? '',
+    completedCommands: Math.max(0, commands.length - 1),
+    activeOutputCount: outputCounts[outputCounts.length - 1] ?? 0,
+    outputCount: outputCounts.reduce((sum, count) => sum + count, 0),
+    generatedCount: parseGeneratedPaths(slide.generatedFiles).length,
+  };
+}
+
 export function buildTerminalProgram(
   slide: TerminalSlide,
   defaults: AnimationDefaults = DEFAULT_ANIMATION_DEFAULTS,
 ): SlideProgram {
   const steps: ProgramStep[] = [];
+  const commands = resolveTerminalCommands(slide);
   const initial: TerminalSnapshot = {
     kind: 'terminal',
     commandText: '',
+    completedCommands: 0,
+    activeOutputCount: 0,
     outputCount: 0,
     generatedCount: 0,
   };
-  const outputLines = splitOutputLines(slide.output);
   const generated = parseGeneratedPaths(slide.generatedFiles);
   const charMs = 1000 / Math.max(2, resolveTypingSpeed(slide, defaults));
   steps.push({ duration: 420, label: '准备终端' });
-  if (slide.command.length > 0) {
-    if (slide.commandMode === 'typing') {
-      for (const char of Array.from(slide.command)) {
-        steps.push({ duration: charMs, action: { type: 'terminal-command-char', char } });
+  let baseOutputCount = 0;
+  for (let ci = 0; ci < commands.length; ci++) {
+    const current = commands[ci];
+    if (current.command.length > 0) {
+      if (slide.commandMode === 'typing') {
+        for (const char of Array.from(current.command)) {
+          steps.push({ duration: charMs, action: { type: 'terminal-command-char', char } });
+        }
+      } else {
+        steps.push({
+          duration: 280,
+          action: { type: 'terminal-command-set', text: current.command },
+          label: `整块显示第 ${ci + 1} 条命令`,
+        });
+      }
+    }
+    steps.push({ duration: 320, label: `等待第 ${ci + 1} 条命令执行` });
+    const outputLines = splitOutputLines(current.output);
+    if (slide.outputMode === 'instant' || outputLines.length <= 1) {
+      if (outputLines.length > 0) {
+        steps.push({
+          duration: 260,
+          action: { type: 'terminal-output-set', count: outputLines.length, base: baseOutputCount },
+          label: '显示输出',
+        });
       }
     } else {
-      steps.push({
-        duration: 280,
-        action: { type: 'terminal-command-set', text: slide.command },
-        label: '整块显示命令',
-      });
+      const lineDelay = Math.max(32, Math.min(120, 7800 / outputLines.length));
+      for (let i = 1; i <= outputLines.length; i++) {
+        steps.push({
+          duration: lineDelay,
+          action: { type: 'terminal-output-set', count: i, base: baseOutputCount },
+          label: '输出',
+        });
+      }
     }
-  }
-  steps.push({ duration: 320, label: '等待命令执行' });
-  if (slide.outputMode === 'instant' || outputLines.length <= 1) {
-    if (outputLines.length > 0) {
-      steps.push({
-        duration: 260,
-        action: { type: 'terminal-output-set', count: outputLines.length },
-        label: '显示输出',
-      });
-    }
-  } else {
-    const lineDelay = Math.max(32, Math.min(120, 7800 / outputLines.length));
-    for (let i = 1; i <= outputLines.length; i++) {
-      steps.push({
-        duration: lineDelay,
-        action: { type: 'terminal-output-set', count: i },
-        label: '输出',
-      });
+    baseOutputCount += outputLines.length;
+    if (ci < commands.length - 1) {
+      steps.push({ duration: 0, action: { type: 'terminal-next-command' }, label: '准备下一条命令' });
+      steps.push({ duration: 260, label: `准备第 ${ci + 2} 条命令` });
     }
   }
   if (generated.length > 0) {
@@ -853,12 +891,7 @@ export function buildTerminalProgram(
     }
   }
   steps.push({ duration: 360, label: '终端演示结束' });
-  const final: TerminalSnapshot = {
-    kind: 'terminal',
-    commandText: slide.command,
-    outputCount: outputLines.length,
-    generatedCount: generated.length,
-  };
+  const final = terminalFinalSnapshot(slide);
   return {
     slideId: slide.id,
     kind: 'terminal',
@@ -966,12 +999,7 @@ export function getStaticSnapshot(slide: Slide, selectedFileIndex = 0): SlideSna
     };
   }
   if (slide.kind === 'terminal') {
-    return {
-      kind: 'terminal',
-      commandText: slide.command,
-      outputCount: splitOutputLines(slide.output).length,
-      generatedCount: parseGeneratedPaths(slide.generatedFiles).length,
-    };
+    return terminalFinalSnapshot(slide);
   }
   if (slide.kind === 'text') {
     const visibleChars: Record<string, number> = {};

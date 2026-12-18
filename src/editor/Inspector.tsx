@@ -23,6 +23,7 @@ import type {
   ProjectFonts,
   Slide,
   TerminalSlide,
+  TerminalCommand,
   TextRevealEffect,
   TextSlide,
   TypingMode,
@@ -34,12 +35,13 @@ import {
   SLIDE_KIND_LABEL,
   clampTypingSpeed,
   resolveCommitMetaDisplay,
+  resolveTerminalCommands,
 } from '../shared/types';
 import { baseName } from '../shared/program';
 import { markdownUnits } from '../shared/markdownBlocks';
 import { resolveProjectFonts, sanitizeFontFamily } from '../shared/fonts';
 import { CANVAS_TEMPLATES } from '../shared/canvasTemplates';
-import { ENTRANCE_OPTIONS, fileStatusLabel } from '../shared/defaults';
+import { ENTRANCE_OPTIONS, fileStatusLabel, uid } from '../shared/defaults';
 import type { Appearance, ThemeFamilyId } from '../shared/themes';
 import {
   THEME_FAMILIES,
@@ -832,6 +834,27 @@ function TerminalFields({
 }) {
   const patch = (next: Partial<TerminalSlide>) => onChange({ ...slide, ...next });
   const effectiveSpeed = clampTypingSpeed(slide.typingSpeed ?? defaults.typingSpeed);
+  const commands = resolveTerminalCommands(slide);
+  const setCommands = (nextCommands: TerminalCommand[]) =>
+    patch({
+      commands: nextCommands,
+      command: nextCommands[0]?.command ?? '',
+      output: nextCommands[0]?.output ?? '',
+    });
+  const updateCommand = (id: string, field: 'command' | 'output', value: string) =>
+    setCommands(commands.map((entry) => (entry.id === id ? { ...entry, [field]: value } : entry)));
+  const addCommand = () => setCommands([...commands, { id: uid('cmd'), command: '', output: '' }]);
+  const removeCommand = (id: string) => {
+    if (commands.length <= 1) return;
+    setCommands(commands.filter((entry) => entry.id !== id));
+  };
+  const moveCommand = (index: number, direction: -1 | 1) => {
+    const target = index + direction;
+    if (target < 0 || target >= commands.length) return;
+    const next = commands.slice();
+    [next[index], next[target]] = [next[target], next[index]];
+    setCommands(next);
+  };
   return (
     <>
       <section className="panel-section">
@@ -865,27 +888,68 @@ function TerminalFields({
             />
           </Field>
         </div>
-        <Field label="命令" hint="这里只负责展示，不会在本机真的执行。">
-          <textarea
-            className="ps-textarea ps-mono"
-            rows={2}
-            value={slide.command}
-            onChange={(e) => patch({ command: e.target.value })}
-            placeholder="cargo new hello --bin"
-            spellCheck={false}
-            aria-label="终端命令"
-          />
-        </Field>
-        <Field label="命令输出">
-          <textarea
-            className="ps-textarea ps-mono"
-            rows={5}
-            value={slide.output}
-            onChange={(e) => patch({ output: e.target.value })}
-            placeholder="每行一条输出，例如：Creating binary (application) `hello` package"
-            spellCheck={false}
-            aria-label="命令输出"
-          />
+        <Field
+          label="命令（多条按顺序播放）"
+          hint="每条命令有独立的命令文本和输出，会依次键入/显示；只负责展示，不会在本机真的执行。"
+        >
+          <div className="terminal-command-list">
+            {commands.map((entry, index) => (
+              <div className="terminal-command-row" key={entry.id} data-command-id={entry.id}>
+                <div className="terminal-command-row-head">
+                  <span>命令 {index + 1}</span>
+                  <div className="terminal-command-actions">
+                    <button
+                      type="button"
+                      onClick={() => moveCommand(index, -1)}
+                      disabled={index === 0}
+                      aria-label={`上移命令 ${index + 1}`}
+                      title="上移命令"
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => moveCommand(index, 1)}
+                      disabled={index === commands.length - 1}
+                      aria-label={`下移命令 ${index + 1}`}
+                      title="下移命令"
+                    >
+                      ↓
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removeCommand(entry.id)}
+                      disabled={commands.length <= 1}
+                      aria-label={`删除命令 ${index + 1}`}
+                      title="删除这条命令"
+                    >
+                      删除
+                    </button>
+                  </div>
+                </div>
+                <input
+                  className="ps-input ps-mono"
+                  value={entry.command}
+                  onChange={(e) => updateCommand(entry.id, 'command', e.target.value)}
+                  placeholder={index === 0 ? 'cargo new hello --bin' : 'cd hello'}
+                  spellCheck={false}
+                  aria-label={index === 0 ? '终端命令' : `终端命令 ${index + 1}`}
+                />
+                <textarea
+                  className="ps-textarea ps-mono"
+                  rows={2}
+                  value={entry.output}
+                  onChange={(e) => updateCommand(entry.id, 'output', e.target.value)}
+                  placeholder="这一条命令的输出（每行一条，可留空）"
+                  spellCheck={false}
+                  aria-label={index === 0 ? '命令输出' : `命令输出 ${index + 1}`}
+                />
+              </div>
+            ))}
+            <button type="button" className="terminal-add-command" onClick={addCommand}>
+              ＋ 添加命令
+            </button>
+          </div>
         </Field>
       </section>
 

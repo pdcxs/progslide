@@ -976,6 +976,20 @@ try {
   assert.equal(typed1, typed2, 'exported player must pause with Space');
   await offline.keyboard.press('Space'); // resume
   await offline.waitForSelector('.deck-phase-dot[data-phase="playing"]');
+  // The Pulse terminal slide now plays two commands: first cargo new, then cd pulse.
+  await offline.waitForFunction(
+    () => {
+      const history = document.querySelector('.terminal-history-command')?.textContent ?? '';
+      const active = document.querySelector('.terminal-typed')?.textContent ?? '';
+      return history.includes('cargo new pulse') && active.includes('cd');
+    },
+    null,
+    { timeout: 7000 },
+  );
+  assert.match(await offline.locator('.terminal-history-command').innerText(), /cargo new pulse --bin/);
+  assert.match(await offline.locator('.terminal-history-output').innerText(), /Creating binary/);
+  assert.match(await offline.locator('.terminal-typed').innerText(), /cd/);
+  await offline.screenshot({ path: path.join(OUT, '07a-terminal-multi-command.png') });
   await goToDeckSlide(offline, 6);
   await offline.waitForTimeout(1200);
   const canvasFrame = offline.frameLocator('.canvas-embed iframe');

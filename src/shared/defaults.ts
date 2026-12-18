@@ -7,7 +7,7 @@ import type {
   TerminalSlide,
   TextSlide,
 } from './types';
-import { DEFAULT_ANIMATION_DEFAULTS } from './types';
+import { DEFAULT_ANIMATION_DEFAULTS, resolveTerminalCommands } from './types';
 import { DEFAULT_CANVAS_HTML } from './canvasTemplates';
 import { DEFAULT_APPEARANCE, DEFAULT_THEME } from './themes';
 
@@ -43,6 +43,13 @@ export function createTerminalSlide(): TerminalSlide {
     typingSpeed: null,
     generatedTitle: '刚刚生成的文件',
     generatedFiles: ['hello/Cargo.toml', 'hello/src/main.rs', 'hello/.gitignore'].join('\n'),
+    commands: [
+      {
+        id: uid('cmd'),
+        command: 'cargo new hello --bin',
+        output: '    Creating binary (application) `hello` package',
+      },
+    ],
   };
 }
 
@@ -123,7 +130,7 @@ export function slideDisplayTitle(slide: Slide): string {
     case 'commit':
       return slide.headline || slide.commit.subject || 'Git 提交';
     case 'terminal':
-      return slide.title || slide.command || '终端命令';
+      return slide.title || resolveTerminalCommands(slide)[0]?.command || '终端命令';
     case 'text': {
       const title = slide.title || slide.markdown.split('\n').find((l) => l.trim()) || '文本卡片';
       return title.replace(/^#{1,6}\s+/, '').slice(0, 80);
@@ -140,7 +147,7 @@ export function slideSubtitle(slide: Slide): string {
       return `${slide.commit.shortHash} · ${changed} 个文件`;
     }
     case 'terminal':
-      return slide.command.trim().split('\n')[0] || '交互式终端';
+      return resolveTerminalCommands(slide)[0]?.command.trim().split('\n')[0] || '交互式终端';
     case 'text':
       return slide.layout === 'hero' ? '封面文字' : '文本卡片';
     case 'canvas':

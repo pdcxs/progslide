@@ -34,7 +34,7 @@ import type {
   TextSlide,
   ProjectFonts,
 } from '../shared/types';
-import { DEFAULT_ANIMATION_DEFAULTS, resolveCommitMetaDisplay } from '../shared/types';
+import { DEFAULT_ANIMATION_DEFAULTS, resolveCommitMetaDisplay, resolveTerminalCommands } from '../shared/types';
 import type { Appearance, ThemeFamilyId } from '../shared/themes';
 import { DEFAULT_APPEARANCE, DEFAULT_THEME, themeCssVars } from '../shared/themes';
 import { fileStatusLabel } from '../shared/defaults';
@@ -1083,18 +1083,40 @@ function outputLineClass(line: string): string {
   return '';
 }
 
+function cwdBeforeCommand(commands: ReturnType<typeof resolveTerminalCommands>, initialCwd: string, index: number): string {
+  let cwd = initialCwd;
+  for (let i = 0; i < index && i < commands.length; i++) {
+    const match = /^\s*cd(?:\s+(.+?))?\s*$/.exec(commands[i].command.trim());
+    if (!match) continue;
+    const target = (match[1] ?? '').replace(/^["']|["']$/g, '');
+    if (!target || target === '~') cwd = initialCwd;
+    else if (target === '..') cwd = cwd.split('/').slice(0, -1).join('/') || initialCwd;
+    else if (target.startsWith('/') || /^[A-Za-z]:[\\/]/.test(target)) cwd = target;
+    else cwd = cwd ? `${cwd.replace(/\/$/, '')}/${target.replace(/^\.\//, '')}` : target.replace(/^\.\//, '');
+  }
+  return cwd;
+}
+
 function TerminalView({ slide, snapshot }: { slide: TerminalSlide; snapshot: TerminalSnapshot }) {
-  const outputLines = useMemo(() => splitOutputLines(slide.output), [slide.output]);
+  const commands = useMemo(() => resolveTerminalCommands(slide), [slide]);
   const generated = useMemo(() => parseGeneratedPaths(slide.generatedFiles), [slide.generatedFiles]);
-  const visibleOutput = outputLines.slice(0, snapshot.outputCount);
+  const completedCount = Math.min(snapshot.completedCommands ?? 0, commands.length);
+  const activeIndex = Math.max(0, Math.min(completedCount, commands.length - 1));
+  const activeCommand = commands[activeIndex] ?? { command: '', output: '' };
+  const activeOutputLines = splitOutputLines(activeCommand.output).slice(
+    0,
+    snapshot.activeOutputCount ?? snapshot.outputCount,
+  );
+  const history = commands.slice(0, completedCount);
   const visibleGenerated = generated.slice(0, snapshot.generatedCount);
   const bodyRef = useRef<HTMLDivElement>(null);
-  const isTypingCommand = snapshot.commandText.length < slide.command.length;
+  const isTypingCommand = snapshot.commandText.length < activeCommand.command.length;
+  const activeCwd = cwdBeforeCommand(commands, slide.cwd, activeIndex);
 
   useEffect(() => {
     const el = bodyRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [snapshot.commandText, snapshot.outputCount]);
+  }, [snapshot.commandText, snapshot.outputCount, snapshot.completedCommands]);
 
   return (
     <div className="terminal-slide">
@@ -1121,16 +1143,38 @@ function TerminalView({ slide, snapshot }: { slide: TerminalSlide; snapshot: Ter
             <span className="terminal-titlebar-spacer" />
           </div>
           <div className="terminal-body" ref={bodyRef}>
-            <div className="terminal-command-line">
-              {slide.cwd ? <span className="terminal-cwd">{slide.cwd}</span> : null}
+            {history.map((entry, index) => {
+              const lines = splitOutputLines(entry.output);
+              const cwd = cwdBeforeCommand(commands, slide.cwd, index);
+              return (
+                <Fragment key={entry.id}>
+                  <div className="terminal-command-line terminal-history-command">
+                    {cwd ? <span className="terminal-cwd">{cwd}</span> : null}
+                    <span className="terminal-prompt">{slide.prompt}</span>
+                    <span className="terminal-history-text">{entry.command}</span>
+                  </div>
+                  {lines.length > 0 && (
+                    <div className="terminal-output terminal-history-output" aria-hidden="true">
+                      {lines.map((line, i) => (
+                        <div key={i} className={`terminal-output-line ${outputLineClass(line)}`}>
+                          {line || '\u00a0'}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </Fragment>
+              );
+            })}
+            <div className="terminal-command-line terminal-active-command">
+              {activeCwd ? <span className="terminal-cwd">{activeCwd}</span> : null}
               <span className="terminal-prompt">{slide.prompt}</span>
               <span className="terminal-typed">
                 {snapshot.commandText}
                 {isTypingCommand && <span className="terminal-caret" aria-hidden="true" />}
               </span>
             </div>
-            <div className="terminal-output" aria-live="polite">
-              {visibleOutput.map((line, i) => (
+            <div className="terminal-output terminal-active-output" aria-live="polite">
+              {activeOutputLines.map((line, i) => (
                 <div key={i} className={`terminal-output-line ${outputLineClass(line)}`}>
                   {line || '\u00a0'}
                 </div>

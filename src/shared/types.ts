@@ -150,6 +150,12 @@ export interface CommitSlide extends SlideBase {
   focusLens: boolean;
 }
 
+export interface TerminalCommand {
+  id: string;
+  command: string;
+  output: string;
+}
+
 export interface TerminalSlide extends SlideBase {
   kind: 'terminal';
   title: string;
@@ -164,6 +170,14 @@ export interface TerminalSlide extends SlideBase {
   generatedTitle: string;
   /** One generated path per line. Rendered as a small file tree. */
   generatedFiles: string;
+  /** Ordered commands with their own output. Missing on legacy slides -> command/output fallback. */
+  commands?: TerminalCommand[];
+}
+
+/** Resolve the ordered command list, migrating legacy single-command slides in memory. */
+export function resolveTerminalCommands(slide: TerminalSlide): TerminalCommand[] {
+  if (slide.commands && slide.commands.length > 0) return slide.commands;
+  return [{ id: 'legacy', command: slide.command ?? '', output: slide.output ?? '' }];
 }
 
 export type TextRevealEffect = 'typing' | 'instant';

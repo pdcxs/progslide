@@ -1140,6 +1140,45 @@ describe('terminal program', () => {
       { type: 'text-reveal-set', unitId: 'b3-i1', count: units[5].chars },
     ]);
   });
+
+  it('plays multiple terminal commands in order, each with its own output', () => {
+    const multi = {
+      ...terminal,
+      commands: [
+        { id: 'c1', command: 'cargo new hello', output: 'created Cargo.toml\ncreated src/main.rs' },
+        { id: 'c2', command: 'cd hello', output: '' },
+        { id: 'c3', command: 'cargo run', output: 'hello, world' },
+      ],
+      commandMode: 'instant' as const,
+      outputMode: 'instant' as const,
+    };
+    const program = buildTerminalProgram(multi);
+    const actions = program.steps.flatMap((step) => (step.action ? [step.action] : []));
+    expect(actions.filter((a) => a.type === 'terminal-command-set').map((a) => (a.type === 'terminal-command-set' ? a.text : ''))).toEqual([
+      'cargo new hello',
+      'cd hello',
+      'cargo run',
+    ]);
+    expect(actions.filter((a) => a.type === 'terminal-next-command')).toHaveLength(2);
+    expect(
+      actions
+        .filter((a) => a.type === 'terminal-output-set')
+        .map((a) => (a.type === 'terminal-output-set' ? [a.base ?? 0, a.count] : [])),
+    ).toEqual([
+      [0, 2],
+      [2, 1],
+    ]);
+    let snap = program.initial as TerminalSnapshot;
+    for (const action of actions) snap = applyProgramAction(multi, snap, action) as TerminalSnapshot;
+    expect(snap).toMatchObject({
+      commandText: 'cargo run',
+      completedCommands: 2,
+      activeOutputCount: 1,
+      outputCount: 3,
+    });
+    expect(snap).toEqual(program.final);
+    expect(getStaticSnapshot(multi)).toEqual(program.final);
+  });
 });
 
 describe('markdown math formulas', () => {

@@ -4222,3 +4222,72 @@
   opacity: 0.36;
   cursor: default;
 }
+
+.terminal-command-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.terminal-command-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px;
+  border: 1px solid rgba(171, 202, 190, 0.1);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.018);
+}
+
+.terminal-command-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: #9db9b1;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.terminal-command-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.terminal-command-actions button {
+  min-width: 22px;
+  height: 20px;
+  padding: 0 5px;
+  border: 1px solid rgba(171, 202, 190, 0.12);
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.025);
+  color: #a4beb6;
+  font-size: 9px;
+  cursor: pointer;
+}
+
+.terminal-command-actions button:hover:not(:disabled) {
+  border-color: rgba(197, 243, 106, 0.28);
+  color: #e7f5df;
+}
+
+.terminal-command-actions button:disabled {
+  opacity: 0.26;
+  cursor: default;
+}
+
+.terminal-add-command {
+  height: 30px;
+  border: 1px dashed rgba(197, 243, 106, 0.26);
+  border-radius: 8px;
+  background: rgba(197, 243, 106, 0.035);
+  color: #c5d9a4;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.terminal-add-command:hover {
+  background: rgba(197, 243, 106, 0.08);
+  color: #efffcf;
+}

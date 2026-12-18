@@ -66,6 +66,7 @@ import { MarkdownView } from '../shared/markdown';
 import { splitLines } from '../shared/diff';
 import { projectFontCssVars } from '../shared/fonts';
 import { renderFooterTemplate } from '../shared/footerHtml';
+import { useReflowMotion } from '../shared/reflowMotion';
 
 export interface SlideMeta {
   index: number;
@@ -1303,17 +1304,27 @@ function GeneratedTree({ nodes, depth }: { nodes: TreeNode[]; depth: number }) {
 function TextView({ slide, snapshot }: { slide: TextSlide; snapshot?: TextSnapshot }) {
   const visibleChars = snapshot?.visibleChars;
   const eyebrow = resolveTextEyebrow(slide);
+  const slideRef = useRef<HTMLDivElement>(null);
+  // The slide body is vertically centered, so a growing paragraph moves the
+  // title, eyebrow and rule too. Include this chrome in the same FLIP pass as
+  // the Markdown blocks (the hook only measures its own keyed elements).
+  useReflowMotion(
+    slideRef,
+    '[data-text-chrome-key]',
+    (el) => el.dataset.textChromeKey,
+    [slide.layout, slide.title, slide.eyebrow, slide.markdown, visibleChars],
+  );
   if (slide.layout === 'hero') {
     return (
-      <div className="text-slide text-hero">
+      <div className="text-slide text-hero" ref={slideRef}>
         <div className="hero-inner">
           {eyebrow && (
-            <div className="hero-kicker">
+            <div className="hero-kicker" data-text-chrome-key="eyebrow">
               <span className="hero-kicker-line" />
               {eyebrow}
             </div>
           )}
-          {slide.title && <h1 className="hero-title">{slide.title}</h1>}
+          {slide.title && <h1 className="hero-title" data-text-chrome-key="title">{slide.title}</h1>}
           <MarkdownView source={slide.markdown} className="hero-markdown" visibleChars={visibleChars} />
         </div>
         <div className="hero-orbit orbit-a" aria-hidden="true" />
@@ -1322,16 +1333,16 @@ function TextView({ slide, snapshot }: { slide: TextSlide; snapshot?: TextSnapsh
     );
   }
   return (
-    <div className="text-slide text-content">
+    <div className="text-slide text-content" ref={slideRef}>
       <div className="text-content-inner">
         {eyebrow && (
-          <div className="eyebrow-line">
+          <div className="eyebrow-line" data-text-chrome-key="eyebrow">
             <span className="eyebrow-square" />
             {eyebrow}
           </div>
         )}
-        {slide.title && <h1 className="content-title">{slide.title}</h1>}
-        <div className="content-rule" />
+        {slide.title && <h1 className="content-title" data-text-chrome-key="title">{slide.title}</h1>}
+        <div className="content-rule" data-text-chrome-key="rule" />
         <MarkdownView source={slide.markdown} className="content-markdown" visibleChars={visibleChars} />
       </div>
     </div>

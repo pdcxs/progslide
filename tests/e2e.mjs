@@ -1321,7 +1321,7 @@ try {
   await page.evaluate(() => {
     const samples = [];
     window.__textRevealSamples = samples;
-    const motion = { quoteTops: [] };
+    const motion = { quoteTops: [], titleTops: [] };
     window.__textRevealMotion = motion;
     let active = false;
     const tick = () => {
@@ -1334,6 +1334,11 @@ try {
         if (quote) {
           const top = Math.round(quote.getBoundingClientRect().top * 2) / 2;
           if (motion.quoteTops[motion.quoteTops.length - 1] !== top) motion.quoteTops.push(top);
+        }
+        const title = document.querySelector('.editor-stage-frame .content-title');
+        if (title) {
+          const top = Math.round(title.getBoundingClientRect().top * 2) / 2;
+          if (motion.titleTops[motion.titleTops.length - 1] !== top) motion.titleTops.push(top);
         }
       }
       requestAnimationFrame(tick);
@@ -1354,6 +1359,7 @@ try {
   await page.waitForTimeout(800);
   await page.evaluate(() => {
     window.__textRevealMotion.quoteTops = [];
+    window.__textRevealMotion.titleTops = [];
   });
   await page.keyboard.press('Space');
   await page.waitForFunction(
@@ -1364,8 +1370,11 @@ try {
   const revealSamples = await page.evaluate(() => window.__textRevealSamples);
   const revealMotion = await page.evaluate(() => window.__textRevealMotion);
   const quoteTops = revealMotion.quoteTops;
+  const titleTops = revealMotion.titleTops;
   assert.ok(quoteTops.length >= 4, `other paragraphs should move through eased intermediate positions: ${JSON.stringify(quoteTops)}`);
   assert.ok(quoteTops[quoteTops.length - 1] > quoteTops[0] + 4, `the quote should be pushed down by the revealed list: ${JSON.stringify(quoteTops)}`);
+  assert.ok(titleTops.length >= 4, `the title should move through eased intermediate positions: ${JSON.stringify(titleTops)}`);
+  assert.ok(titleTops[titleTops.length - 1] < titleTops[0] - 4, `the centered title should glide upward as content grows: ${JSON.stringify(titleTops)}`);
   assert.ok(
     revealSamples.some((items) => items.length === 1 && items[0].length > 0 && items[0].length < Array.from('加粗的文字').length),
     `typing effect should expose partial first list item text: ${JSON.stringify(revealSamples.slice(0, 12))}`,

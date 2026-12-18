@@ -149,8 +149,13 @@ export interface SlideProgram {
   final: SlideSnapshot;
 }
 
+/** Binary payloads are intentionally never part of the code animation or its tabs. */
+export function isBinaryCommitFile(file: Pick<CommitFile, 'oldContent' | 'newContent' | 'language'>): boolean {
+  return file.language === 'binary' || file.oldContent.includes('\u0000') || file.newContent.includes('\u0000');
+}
+
 export function includedFiles(slide: CommitSlide): CommitFile[] {
-  return slide.files.filter((f) => f.included);
+  return slide.files.filter((f) => f.included && !isBinaryCommitFile(f));
 }
 
 export function baseName(path: string): string {

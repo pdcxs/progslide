@@ -126,8 +126,6 @@ export function SlideRenderer({
   meta = { index: 0, total: 1 },
   animateIn = false,
   onSelectFile,
-  selectedContextPath = null,
-  onSelectContextFile,
   theme = DEFAULT_THEME,
   appearance = DEFAULT_APPEARANCE,
   defaults = DEFAULT_ANIMATION_DEFAULTS,
@@ -159,8 +157,6 @@ export function SlideRenderer({
           snapshot={snapshot as CommitSnapshot}
           meta={meta}
           onSelectFile={onSelectFile}
-          selectedContextPath={selectedContextPath}
-          onSelectContextFile={onSelectContextFile}
           defaults={defaults}
           playbackSpeed={playbackSpeed}
           hideTopLeft={topLeftHtml.length > 0}
@@ -285,8 +281,6 @@ function CommitView({
   snapshot,
   meta,
   onSelectFile,
-  selectedContextPath,
-  onSelectContextFile,
   defaults,
   playbackSpeed,
   hideTopLeft,
@@ -296,8 +290,6 @@ function CommitView({
   snapshot: CommitSnapshot;
   meta: SlideMeta;
   onSelectFile?: (includedIndex: number) => void;
-  selectedContextPath?: string | null;
-  onSelectContextFile?: (path: string) => void;
   defaults: AnimationDefaults;
   playbackSpeed: number;
   hideTopLeft?: boolean;
@@ -331,14 +323,9 @@ function CommitView({
   }, [slide]);
   const activeIndex = snapshot.activeFileIndex;
   const activeChanged = activeIndex >= 0 && activeIndex < files.length ? files[activeIndex] : null;
-  const activeExtra = selectedContextPath ? extraFiles.find((file) => file.path === selectedContextPath) ?? null : null;
-  const active: ExtraViewFile | CommitFile | null = activeExtra ?? activeChanged;
-  const viewLines = useMemo<DisplayLine[]>(() => {
-    if (!activeExtra) return snapshot.lines;
-    if (activeExtra.omitted && !activeExtra.content) return [];
-    return splitLines(activeExtra.content).map((text, i) => ({ id: `v${i}`, text, kind: 'normal' as const }));
-  }, [activeExtra, snapshot.lines]);
-  const viewLanguage = activeExtra?.language ?? activeChanged?.language ?? 'plaintext';
+  const active: CommitFile | null = activeChanged;
+  const viewLines: DisplayLine[] = snapshot.lines;
+  const viewLanguage = activeChanged?.language ?? 'plaintext';
   const highlighted = useMemo(
     () => highlightLines(viewLines.map((l) => l.text), viewLanguage),
     [viewLines, viewLanguage],
@@ -357,12 +344,12 @@ function CommitView({
   const cameraDurationMs = CODE_CAMERA_SCROLL_MS / Math.max(0.5, playbackSpeed);
   const focusLensOn = slide.focusLens !== false;
   const zoomScale = resolveZoomScale(slide, defaults);
-  const activeHunk = focusLensOn && !activeExtra ? snapshot.focusHunk : null;
+  const activeHunk = focusLensOn ? snapshot.focusHunk : null;
   const focusLine = snapshot.focusLineId
     ? snapshot.lines.find((line) => line.id === snapshot.focusLineId)
     : undefined;
   const focusIndex = focusLine ? snapshot.lines.findIndex((line) => line.id === focusLine.id) : -1;
-  const focusingLine = !activeExtra && !!activeChanged && focusLensOn && focusIndex >= 0;
+  const focusingLine = !!activeChanged && focusLensOn && focusIndex >= 0;
   const focusTextLength = focusLine?.text.length ?? -1;
   const lineInHunk = (line: DisplayLine): boolean => {
     if (!activeHunk || !line.id) return false;
@@ -383,13 +370,13 @@ function CommitView({
       snapshot.lines[Math.min(snapshot.lines.length - 1, activeHunk.oldStart - 1)]?.id ??
       null)
     : null;
-  const scrollTargetId = activeExtra ? null : snapshot.focusLineId ?? hunkFirstLine?.id ?? hunkAnchor;
-  const cameraEnabled = focusLensOn && !!activeHunk && !activeExtra;
+  const scrollTargetId = snapshot.focusLineId ?? hunkFirstLine?.id ?? hunkAnchor;
+  const cameraEnabled = focusLensOn && !!activeHunk;
   const cameraKey =
     cameraEnabled && activeHunk
       ? `hunk:${activeHunk.index}:${activeHunk.oldStart}:${activeHunk.oldEnd}:${activeHunk.newStart}:${activeHunk.newEnd}`
       : '';
-  const activeTabKey = activeExtra ? `extra:${activeExtra.path}` : activeChanged ? `file:${activeIndex}` : '';
+  const activeTabKey = activeChanged ? `file:${activeIndex}` : '';
   const headline = slide.headline || slide.commit.subject || 'Git 提交';
   const titleSize = headline.length > 112 ? 24 : headline.length > 72 ? 28 : headline.length > 46 ? 32 : 36;
   const caption = (slide.caption || '').replace(/\s+/g, ' ').trim();
@@ -458,7 +445,7 @@ function CommitView({
     }
     scrollIgnoreUntilRef.current = performance.now() + 90;
     if (v) v.scrollTop = 0;
-  }, [snapshot.activeFileIndex, selectedContextPath]);
+  }, [snapshot.activeFileIndex]);
 
   useEffect(
     () => () => {
@@ -718,56 +705,31 @@ function CommitView({
           snapshot={snapshot}
           onSelectFile={onSelectFile}
           extraFiles={extraFiles}
-          activeExtraPath={activeExtra?.path ?? null}
-          onSelectContextFile={onSelectContextFile}
         />
         <section className="code-panel" aria-label="代码变化">
           <div className="file-tabs" role="tablist" aria-label="文件标签" ref={tabsRef}>
-            {files.length === 0 && extraFiles.length === 0 ? (
-              <span className="tabs-empty">这个版本没有文件</span>
+            {files.length === 0 ? (
+              <span className="tabs-empty">没有参与动画的文件</span>
             ) : (
-              <>
-                {files.map((file, i) => {
-                  const phase = snapshot.fileStatuses[i] ?? 'pending';
-                  const isActive = !activeExtra && i === activeIndex;
-                  return (
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={isActive}
-                      key={file.id}
-                      className={`file-tab tab-animated ${isActive ? 'is-active' : ''} tab-${phase}`}
-                      title={`${file.oldPath !== file.path ? `${file.oldPath} → ` : ''}${file.path}`}
-                      onClick={() => onSelectFile?.(i)}
-                      style={{ cursor: onSelectFile ? 'pointer' : 'default' }}
-                    >
-                      <span className={`tab-status st-${file.status}`}>{fileStatusLabel(file.status)}</span>
-                      <span className="tab-name">{baseName(file.path)}</span>
-                    </button>
-                  );
-                })}
-                {extraFiles.map((file) => {
-                  const isActive = activeExtra?.path === file.path;
-                  const changed = file.status !== 'unchanged';
-                  return (
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={isActive}
-                      key={`extra:${file.path}`}
-                      className={`file-tab tab-extra ${isActive ? 'is-active' : ''} ${changed ? 'tab-static-change' : 'tab-context'}`}
-                      title={file.oldPath !== file.path ? `${file.oldPath} → ${file.path}` : file.path}
-                      onClick={() => onSelectContextFile?.(file.path)}
-                      style={{ cursor: onSelectContextFile ? 'pointer' : 'default' }}
-                    >
-                      <span className={`tab-status st-${file.status}`}>
-                        {changed ? fileStatusLabel(file.status as CommitFileStatus) : '='}
-                      </span>
-                      <span className="tab-name">{baseName(file.path)}</span>
-                    </button>
-                  );
-                })}
-              </>
+              files.map((file, i) => {
+                const phase = snapshot.fileStatuses[i] ?? 'pending';
+                const isActive = i === activeIndex;
+                return (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    key={file.id}
+                    className={`file-tab tab-animated ${isActive ? 'is-active' : ''} tab-${phase}`}
+                    title={`${file.oldPath !== file.path ? `${file.oldPath} → ` : ''}${file.path}`}
+                    onClick={() => onSelectFile?.(i)}
+                    style={{ cursor: onSelectFile ? 'pointer' : 'default' }}
+                  >
+                    <span className={`tab-status st-${file.status}`}>{fileStatusLabel(file.status)}</span>
+                    <span className="tab-name">{baseName(file.path)}</span>
+                  </button>
+                );
+              })
             )}
           </div>
           <div className="code-meta">
@@ -778,11 +740,6 @@ function CommitView({
                   {active.oldPath !== active.path ? active.path : active.path}
                 </span>
                 <span className="code-meta-right">
-                  {activeExtra && (
-                    <span className="code-context-chip">
-                      {activeExtra.source === 'excluded' ? '未参与动画' : '未改动 · 仅查看'}
-                    </span>
-                  )}
                   {activeHunk && (
                     <span className="code-focus-chip">
                       <span className="focus-pulse" />
@@ -790,7 +747,7 @@ function CommitView({
                       {focusingLine ? ` · L${focusIndex + 1}` : ''}
                     </span>
                   )}
-                  <span className="code-lang">{languageLabel(activeExtra?.language ?? activeChanged?.language ?? 'plaintext')}</span>
+                  <span className="code-lang">{languageLabel(activeChanged?.language ?? 'plaintext')}</span>
                 </span>
               </>
             ) : (
@@ -806,7 +763,7 @@ function CommitView({
               <div
                 className="code-lines code-file-enter"
                 role="presentation"
-                key={activeExtra ? `extra:${activeExtra.path}` : `file-${activeIndex}`}
+                key={`file-${activeIndex}`}
               >
                 {viewLines.map((line, i) => {
                   const chunks = highlighted[i] ?? [];
@@ -881,28 +838,22 @@ function CommitView({
             ) : active ? (
               <div
                 className="code-empty code-file-enter"
-                key={`file-empty-${activeExtra ? `extra:${activeExtra.path}` : activeIndex}`}
+                key={`file-empty-${activeIndex}`}
               >
                 <div className="code-empty-icon">
                   <FileText size={26} strokeWidth={1.5} />
                 </div>
                 <div className="code-empty-title">
-                  {activeExtra
-                    ? activeExtra.omitted && !activeExtra.content
-                      ? '无法内嵌这个文件的内容'
-                      : '空文件'
-                    : active.status === 'deleted' && snapshot.fileStatuses[activeIndex] === 'done'
-                      ? '这个文件已在此提交中删除'
-                      : snapshot.fileStatuses[activeIndex] === 'editing'
-                        ? '空文件 · 等待输入…'
-                        : '空文件'}
+                  {active.status === 'deleted' && snapshot.fileStatuses[activeIndex] === 'done'
+                    ? '这个文件已在此提交中删除'
+                    : snapshot.fileStatuses[activeIndex] === 'editing'
+                      ? '空文件 · 等待输入…'
+                      : '空文件'}
                 </div>
                 <div className="code-empty-sub">
-                  {activeExtra
-                    ? activeExtra.omitted ?? '这个文件在当前提交中没有内容。'
-                    : active.status === 'deleted'
-                      ? '左侧文件树中已不再包含它。'
-                      : '输入第一个字符后，行号会从 1 开始。'}
+                  {active.status === 'deleted'
+                    ? '左侧文件树中已不再包含它。'
+                    : '输入第一个字符后，行号会从 1 开始。'}
                 </div>
               </div>
             ) : (
@@ -915,14 +866,14 @@ function CommitView({
               </div>
             )}
           </div>
-          {snapshot.fileEvent && !activeExtra && activeChanged && snapshot.fileEvent.index === activeIndex && (
+          {snapshot.fileEvent && activeChanged && snapshot.fileEvent.index === activeIndex && (
             <FileEventCard
               key={`${snapshot.fileEvent.kind}:${activeChanged.path}`}
               kind={snapshot.fileEvent.kind}
               file={activeChanged}
             />
           )}
-          {snapshot.fileSwitch && !activeExtra && files[snapshot.fileSwitch.to] && files[snapshot.fileSwitch.from] && (
+          {snapshot.fileSwitch && files[snapshot.fileSwitch.to] && files[snapshot.fileSwitch.from] && (
             <FileSwitchCard
               key={`switch-${snapshot.fileSwitch.from}-${snapshot.fileSwitch.to}`}
               from={files[snapshot.fileSwitch.from]}
@@ -1032,15 +983,11 @@ function FileExplorer({
   snapshot,
   onSelectFile,
   extraFiles,
-  activeExtraPath,
-  onSelectContextFile,
 }: {
   slide: CommitSlide;
   snapshot: CommitSnapshot;
   onSelectFile?: (includedIndex: number) => void;
   extraFiles: ExtraViewFile[];
-  activeExtraPath?: string | null;
-  onSelectContextFile?: (path: string) => void;
 }) {
   const files = useMemo(() => includedFiles(slide), [slide]);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -1053,13 +1000,10 @@ function FileExplorer({
   }, [allDirs, files, snapshot.treePaths]);
   const [customExpand, setCustomExpand] = useState<Set<string> | null>(null);
   const expanded = customExpand ?? autoExpand;
-  const activePath = activeExtraPath ?? activeTreePath(slide, snapshot);
-  const activeFile =
-    !activeExtraPath && snapshot.activeFileIndex >= 0 ? files[snapshot.activeFileIndex] : undefined;
+  const activePath = activeTreePath(slide, snapshot);
+  const activeFile = snapshot.activeFileIndex >= 0 ? files[snapshot.activeFileIndex] : undefined;
   const activeEditing =
-    !activeExtraPath &&
-    snapshot.activeFileIndex >= 0 &&
-    snapshot.fileStatuses[snapshot.activeFileIndex] === 'editing';
+    snapshot.activeFileIndex >= 0 && snapshot.fileStatuses[snapshot.activeFileIndex] === 'editing';
   const lifecycleKind: FileEventKind | null =
     activeFile && activeEditing
       ? activeFile.status === 'added'
@@ -1091,7 +1035,6 @@ function FileExplorer({
     return map;
   }, [files]);
 
-  const selectableExtra = useMemo(() => new Set(extraFiles.map((file) => file.path)), [extraFiles]);
   const extraBadgeByPath = useMemo(() => {
     const map = new Map<string, { label: string; status: CommitFileStatus }>();
     for (const file of extraFiles) {
@@ -1152,8 +1095,7 @@ function FileExplorer({
       const isActive = node.path === activePath;
       const lifecycleClass = isActive && lifecycleKind ? `is-${lifecycleKind}` : '';
       const index = selectableIndex.get(node.path);
-      const extraSelectable = selectableExtra.has(node.path);
-      const clickable = (!!onSelectFile && index !== undefined) || (!!onSelectContextFile && extraSelectable);
+      const clickable = !!onSelectFile && index !== undefined;
       return (
         <button
           type="button"
@@ -1163,7 +1105,6 @@ function FileExplorer({
           title={node.path}
           onClick={() => {
             if (index !== undefined && onSelectFile) onSelectFile(index);
-            else if (extraSelectable) onSelectContextFile?.(node.path);
           }}
           aria-current={isActive ? 'true' : undefined}
         >

@@ -306,19 +306,21 @@ try {
     'bucket.rs',
     'lib.rs',
     'main.rs',
-    '.gitignore',
-    'Cargo.toml',
-    'README.md',
   ]);
+  assert.equal(await page.locator('.explorer .file-leaf').count(), 6, 'the explorer still lists every snapshot file');
+  assert.equal(await page.locator('.file-tab.tab-context, .file-tab.tab-extra').count(), 0, 'right tabs contain only animated files');
   await page.screenshot({ path: path.join(OUT, '02-editor-commit.png') });
 
-  // Every snapshot file is browsable, not only the changed files.
-  await page.locator('.file-tab.tab-context').filter({ hasText: '.gitignore' }).click();
-  await page.waitForFunction(() => document.querySelector('.code-path')?.textContent?.includes('.gitignore'));
-  assert.match(await page.locator('.editor-stage-frame .code-meta-right').innerText(), /未改动 · 仅查看/);
-  assert.match(await page.locator('.editor-stage-frame .code-text').first().innerText(), /\/target/);
-  assert.match(await page.locator('.explorer .file-leaf.is-active').innerText(), /\.gitignore/);
-  assert.match(await page.locator('.file-tab.is-active').innerText(), /\.gitignore/);
+  // Unchanged/context files stay visible in the left explorer but never become
+  // tabs or replace the animated code view.
+  const gitignoreLeaf = page.locator('.explorer .file-leaf').filter({ hasText: '.gitignore' });
+  assert.equal(await gitignoreLeaf.count(), 1);
+  assert.equal(await gitignoreLeaf.evaluate((el) => el.style.cursor), 'default', 'non-animated tree rows are not opened as code tabs');
+  await gitignoreLeaf.click();
+  await page.waitForTimeout(180);
+  assert.match(await page.locator('.editor-stage-frame .file-tab.is-active').innerText(), /bucket\.rs/);
+  assert.match(await page.locator('.explorer .file-leaf.is-active').innerText(), /bucket\.rs/);
+  assert.equal(await page.locator('.file-tab.tab-context, .file-tab.tab-extra').count(), 0);
   await page.screenshot({ path: path.join(OUT, '02b-all-files-context.png') });
 
   // Clicking a file in the tree selects it and resets the code view to that file.
@@ -1096,9 +1098,10 @@ try {
   // Included files: toggle off and back on.
   await page.getByLabel('在演示中包含 src/lib.rs').uncheck();
   await page.waitForFunction(() => document.querySelectorAll('.editor-stage-frame .file-tab.tab-animated').length === 2);
-  // Excluded changes are still shown as readable static tabs; nothing disappears.
-  assert.equal(await page.locator('.editor-stage-frame .file-tab').count(), 6);
-  assert.equal(await page.locator('.file-tab.tab-extra').filter({ hasText: 'lib.rs' }).count(), 1);
+  // Excluded changes remain in the explorer but are no longer opened as tabs.
+  assert.equal(await page.locator('.editor-stage-frame .file-tab').count(), 2);
+  assert.equal(await page.locator('.editor-stage-frame .file-tab.tab-extra').count(), 0);
+  assert.equal(await page.locator('.explorer .file-leaf').filter({ hasText: 'lib.rs' }).count(), 1);
   await page.getByLabel('在演示中包含 src/lib.rs').check();
   await page.waitForFunction(() => document.querySelectorAll('.editor-stage-frame .file-tab.tab-animated').length === 3);
 
@@ -1107,7 +1110,7 @@ try {
   await libRow.locator('button[aria-label^="上移文件"]').click();
   await page.waitForFunction(() => document.querySelector('.editor-stage-frame .file-tab.tab-animated .tab-name')?.textContent === 'lib.rs');
   assert.deepEqual(await page.locator('.editor-stage-frame .file-tab.tab-animated .tab-name').allInnerTexts(), ['lib.rs', 'bucket.rs', 'main.rs']);
-  assert.equal(await page.locator('.editor-stage-frame .file-tab').count(), 6);
+  assert.equal(await page.locator('.editor-stage-frame .file-tab').count(), 3);
   libRow = page.locator('.file-edit-row').filter({ hasText: 'lib.rs' });
   await libRow.locator('button[aria-label^="下移文件"]').click();
   await page.waitForFunction(() => document.querySelector('.editor-stage-frame .file-tab.tab-animated .tab-name')?.textContent === 'bucket.rs');
@@ -1121,7 +1124,7 @@ try {
   await page.getByRole('button', { name: /与下一页合并/ }).click();
   await page.waitForFunction(() => document.querySelectorAll('.story-item').length === 7);
   assert.equal(await page.locator('.editor-stage-frame .file-tab.tab-animated').count(), 3);
-  assert.equal(await page.locator('.editor-stage-frame .file-tab').count(), 6);
+  assert.equal(await page.locator('.editor-stage-frame .file-tab').count(), 3);
   await waitSaved(page);
   console.log('✓ inspector modes, pauses, include, reorder, split and merge; autosave');
 
@@ -1801,59 +1804,26 @@ try {
   await page.getByRole('button', { name: /导入所选 1 个提交/ }).click();
   await page.waitForSelector('.editor-root', { timeout: 30000 });
   await page.waitForFunction(() => document.querySelectorAll('.story-item').length === 1);
-  // 25 files: 1 changed + 24 unchanged. Every file is a tab and a tree leaf.
-  assert.equal(await page.locator('.editor-stage-frame .file-tab').count(), 25);
+  // 25 files: 1 animated changed file + 24 unchanged. The explorer lists all
+  // 25; the right tab bar only opens the animated file.
+  assert.equal(await page.locator('.editor-stage-frame .file-tab').count(), 1);
   assert.equal(await page.locator('.explorer .file-leaf').count(), 25);
   assert.equal(await page.locator('.file-tab.tab-animated').count(), 1);
-  assert.equal(await page.locator('.file-tab.tab-context').count(), 24);
-  await page.locator('.file-tab.tab-context').filter({ hasText: 'file-24.txt' }).click();
-  await page.waitForFunction(() => document.querySelector('.editor-stage-frame .file-tab.is-active')?.textContent?.includes('file-24.txt'));
-  await page.waitForTimeout(650);
-  const contextVisible = await page.evaluate(() => {
-    const tab = document.querySelector('.editor-stage-frame .file-tab.is-active');
-    const tabs = document.querySelector('.editor-stage-frame .file-tabs');
-    const row = document.querySelector('.explorer .file-leaf.is-active');
-    const scroll = document.querySelector('.file-tree-scroll');
-    if (!tab || !tabs || !row || !scroll) return null;
-    const tr = tab.getBoundingClientRect();
-    const cr = tabs.getBoundingClientRect();
-    const rr = row.getBoundingClientRect();
-    const sr = scroll.getBoundingClientRect();
-    return {
-      tabVisible: tr.left >= cr.left - 0.5 && tr.right <= cr.right + 0.5,
-      rowVisible: rr.top >= sr.top - 0.5 && rr.bottom <= sr.bottom + 0.5,
-      tabScroll: tabs.scrollLeft,
-      treeScroll: scroll.scrollTop,
-      text: row.textContent,
-    };
-  });
-  assert.ok(contextVisible?.tabVisible, `active context tab must be scrolled into view: ${JSON.stringify(contextVisible)}`);
-  assert.ok(contextVisible?.rowVisible, `active context tree row must be scrolled into view: ${JSON.stringify(contextVisible)}`);
-  assert.match(contextVisible.text, /file-24\.txt/);
-  await page.screenshot({ path: path.join(OUT, '13b-all-files-context-visible.png') });
-  await page.locator('.file-tab.tab-animated').filter({ hasText: 'long.ts' }).click();
-  await page.waitForFunction(() => document.querySelector('.editor-stage-frame .file-tab.is-active')?.textContent?.includes('long.ts'));
-  await page.waitForTimeout(650);
-  const changedVisible = await page.evaluate(() => {
-    const tab = document.querySelector('.editor-stage-frame .file-tab.is-active');
-    const tabs = document.querySelector('.editor-stage-frame .file-tabs');
-    const row = document.querySelector('.explorer .file-leaf.is-active');
-    const scroll = document.querySelector('.file-tree-scroll');
-    if (!tab || !tabs || !row || !scroll) return null;
-    const tr = tab.getBoundingClientRect();
-    const cr = tabs.getBoundingClientRect();
-    const rr = row.getBoundingClientRect();
-    const sr = scroll.getBoundingClientRect();
-    return {
-      tabVisible: tr.left >= cr.left - 0.5 && tr.right <= cr.right + 0.5,
-      rowVisible: rr.top >= sr.top - 0.5 && rr.bottom <= sr.bottom + 0.5,
-      tabScroll: tabs.scrollLeft,
-      treeScroll: scroll.scrollTop,
-    };
-  });
-  assert.ok(changedVisible?.tabVisible, `changing back must scroll the active tab into view: ${JSON.stringify(changedVisible)}`);
-  assert.ok(changedVisible?.rowVisible, `changing back must scroll the active tree row into view: ${JSON.stringify(changedVisible)}`);
-  console.log('✓ 25-file slide: all files are tabs/tree leaves; active tab and tree row stay visible while switching');
+  assert.equal(await page.locator('.file-tab.tab-context, .file-tab.tab-extra').count(), 0);
+  assert.match(await page.locator('.editor-stage-frame .file-tab.is-active').innerText(), /long\.ts/);
+  const treeScroll = page.locator('.explorer .file-tree-scroll');
+  const treeScrollable = await treeScroll.evaluate((el) => ({ scrollHeight: el.scrollHeight, clientHeight: el.clientHeight }));
+  assert.ok(treeScrollable.scrollHeight > treeScrollable.clientHeight, 'the all-files explorer should still scroll');
+  await treeScroll.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await page.waitForTimeout(180);
+  const bottomLeaf = page.locator('.explorer .file-leaf').filter({ hasText: 'file-24.txt' });
+  assert.equal(await bottomLeaf.count(), 1);
+  const bottomLeafBox = await bottomLeaf.boundingBox();
+  const treeBox = await treeScroll.boundingBox();
+  assert.ok(bottomLeafBox && treeBox && bottomLeafBox.y + bottomLeafBox.height <= treeBox.y + treeBox.height + 1, 'all snapshot files, including the last unchanged one, are reachable in the explorer');
+  assert.match(await page.locator('.editor-stage-frame .file-tab.is-active').innerText(), /long\.ts/);
+  await page.screenshot({ path: path.join(OUT, '13b-all-files-tree.png') });
+  console.log('✓ 25-file slide: explorer lists all 25 files, only the animated file is opened as a tab');
   await page.locator('.btn-animation-settings').click();
   await page.waitForSelector('.animation-settings-dialog');
   await setRangeInput(page.getByLabel('设置弹窗的统一打字速度'), 60);

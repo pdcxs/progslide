@@ -21,6 +21,8 @@ import {
   buildTerminalProgram,
   buildTextProgram,
   getStaticSnapshot,
+  includedFiles,
+  isBinaryCommitFile,
   planLineMorph,
   resolveFileMode,
   resolveTypingSpeed,
@@ -1254,5 +1256,19 @@ describe('slide chrome settings', () => {
     expect(custom['--markdown-base']).toBe('30px');
     expect(custom['--markdown-content-title']).toBe('71.7391px');
     expect(custom['--markdown-hero-title']).toBe('99.1304px');
+  });
+});
+
+describe('binary file filtering', () => {
+  it('keeps binary files out of the animated included file list', () => {
+    const text = file({ path: 'src/app.ts', oldContent: 'old', newContent: 'new' });
+    const binaryNew = file({ path: 'assets/logo.png', oldContent: '', newContent: 'PNG\u0000data❤', included: true });
+    const binaryOld = file({ path: 'old.dat', oldContent: 'old\u0000blob', newContent: 'replacement', included: true });
+    const excluded = file({ path: 'Cargo.lock', oldContent: 'a', newContent: 'b', included: false });
+    const slide = commitSlide({ files: [text, binaryNew, binaryOld, excluded] });
+    expect(includedFiles(slide).map((entry) => entry.path)).toEqual(['src/app.ts']);
+    expect(isBinaryCommitFile(binaryNew)).toBe(true);
+    expect(isBinaryCommitFile(binaryOld)).toBe(true);
+    expect(isBinaryCommitFile(text)).toBe(false);
   });
 });

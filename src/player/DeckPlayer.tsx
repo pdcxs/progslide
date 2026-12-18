@@ -422,6 +422,8 @@ export function DeckPlayer({ project, startIndex = 0, onExit, standalone = false
               defaults={project.defaults}
               fonts={project.fonts}
               footerText={project.footerText}
+              showPageNumber={project.showPageNumber}
+              pageNumberFormat={project.pageNumberFormat}
               playbackSpeed={playback.speed}
             />
           </StageFrame>
@@ -581,6 +583,8 @@ export function DeckPlayer({ project, startIndex = 0, onExit, standalone = false
                           defaults={project.defaults}
                           fonts={project.fonts}
                           footerText={project.footerText}
+                          showPageNumber={project.showPageNumber}
+                          pageNumberFormat={project.pageNumberFormat}
                         />
                       </StageFrame>
                     )}

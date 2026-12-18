@@ -4291,3 +4291,62 @@
   background: rgba(197, 243, 106, 0.08);
   color: #efffcf;
 }
+
+.footer-page-number-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(171, 202, 190, 0.1);
+}
+
+.footer-page-number-toggle {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.footer-page-number-toggle .field-help {
+  margin: 3px 0 0;
+}
+
+.footer-page-number-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.footer-page-number-presets button {
+  padding: 4px 7px;
+  border: 1px solid rgba(171, 202, 190, 0.12);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.025);
+  color: #9db9b1;
+  font: 500 9px/1.2 var(--font-mono, Consolas, monospace);
+  cursor: pointer;
+}
+
+.footer-page-number-presets button:hover,
+.footer-page-number-presets button.is-active {
+  border-color: rgba(197, 243, 106, 0.3);
+  background: rgba(197, 243, 106, 0.08);
+  color: #e7f5df;
+}
+
+.eyebrow-field-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.eyebrow-field-row .ps-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.eyebrow-field-row .fonts-reset-btn {
+  flex: none;
+  white-space: nowrap;
+}

@@ -35,6 +35,15 @@ export const DEFAULT_ANIMATION_DEFAULTS: AnimationDefaults = {
 /** Default project-level text in the lower-left slide footer. */
 export const DEFAULT_FOOTER_TEXT = '{PROGSLIDE';
 
+/** Default project-level format for the lower-right slide page number. */
+export const DEFAULT_PAGE_NUMBER_FORMAT = '{page:2} / {total:2}';
+
+/** Default overline text above a text slide's title, keyed by layout. */
+export const DEFAULT_TEXT_EYEBROWS = {
+  hero: 'A STORY IN CODE',
+  content: 'A NOTE',
+} as const;
+
 export interface SlideBase {
   id: string;
   kind: SlideKind;
@@ -188,12 +197,27 @@ export type TextRevealEffect = 'typing' | 'instant';
 export interface TextSlide extends SlideBase {
   kind: 'text';
   title: string;
+  /** Custom overline above the title; missing uses layout default, empty hides it. */
+  eyebrow?: string;
   markdown: string;
   layout: 'hero' | 'content';
   /** Markdown units (list items are individual) hidden until Space reveals them. */
   revealOnSpace?: string[];
   /** How gated units appear. Missing/old slides use instant full content and no gates. */
   revealEffect?: TextRevealEffect;
+}
+
+export function resolveTextEyebrow(slide: Pick<TextSlide, 'eyebrow' | 'layout'>): string {
+  return slide.eyebrow ?? DEFAULT_TEXT_EYEBROWS[slide.layout];
+}
+
+/** Expand {page}, {total}, {page:2} and {total:3} tokens in a page-number template. */
+export function formatPageNumber(template: string, page: number, total: number): string {
+  return template.replace(/\{(page|total)(?::(\d+))?\}/g, (_match, key: 'page' | 'total', width?: string) => {
+    const value = String(key === 'page' ? page : total);
+    const pad = width ? Math.max(1, Math.min(10, Number(width))) : 0;
+    return pad ? value.padStart(pad, '0') : value;
+  });
 }
 
 export interface CanvasSlide extends SlideBase {
@@ -234,6 +258,10 @@ export interface Project {
   fonts?: ProjectFonts;
   /** Custom lower-left footer text; missing uses DEFAULT_FOOTER_TEXT, empty hides it. */
   footerText?: string;
+  /** Whether the lower-right page number is shown; missing = true. */
+  showPageNumber?: boolean;
+  /** Page-number template; see formatPageNumber. Missing uses DEFAULT_PAGE_NUMBER_FORMAT. */
+  pageNumberFormat?: string;
   /** Versioned presentation defaults; v2 makes every slide pause before its first animation. */
   behaviorVersion?: number;
 }

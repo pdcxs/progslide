@@ -172,6 +172,8 @@ export function CenterStage({
             defaults={project.defaults}
             fonts={project.fonts}
             footerText={project.footerText}
+            showPageNumber={project.showPageNumber}
+            pageNumberFormat={project.pageNumberFormat}
             playbackSpeed={playback.speed}
           />
         </StageFrame>

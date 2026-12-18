@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { AnimationDefaults, CommitFile, CommitSlide, PauseMode, Project, Slide, TerminalSlide } from '../../src/shared/types';
-import { DEFAULT_ANIMATION_DEFAULTS } from '../../src/shared/types';
+import { DEFAULT_ANIMATION_DEFAULTS, DEFAULT_PAGE_NUMBER_FORMAT, formatPageNumber, resolveTextEyebrow } from '../../src/shared/types';
 import { computeFileDiff, splitLines } from '../../src/shared/diff';
 import { detectFunctions, findEnclosingFunction } from '../../src/shared/functions';
 import { normalizeProject } from '../../src/shared/importing';
@@ -1195,5 +1195,22 @@ describe('markdown math formulas', () => {
     expect(html).toContain('katex-display');
     expect(html).not.toContain('$E = mc^2$');
     expect(html).not.toContain('\\frac{1}{3}');
+  });
+});
+
+describe('slide chrome settings', () => {
+  it('formats page-number templates with padding and plain tokens', () => {
+    expect(formatPageNumber(DEFAULT_PAGE_NUMBER_FORMAT, 3, 12)).toBe('03 / 12');
+    expect(formatPageNumber('第 {page} 页 / 共 {total} 页', 3, 12)).toBe('第 3 页 / 共 12 页');
+    expect(formatPageNumber('{page:3} — {total:1}', 7, 9)).toBe('007 — 9');
+    expect(formatPageNumber('No page', 1, 2)).toBe('No page');
+    expect(formatPageNumber('', 1, 2)).toBe('');
+  });
+
+  it('resolves default or custom text eyebrows and respects an empty custom label', () => {
+    expect(resolveTextEyebrow({ layout: 'hero' })).toBe('A STORY IN CODE');
+    expect(resolveTextEyebrow({ layout: 'content' })).toBe('A NOTE');
+    expect(resolveTextEyebrow({ layout: 'content', eyebrow: '章节 1' })).toBe('章节 1');
+    expect(resolveTextEyebrow({ layout: 'hero', eyebrow: '' })).toBe('');
   });
 });

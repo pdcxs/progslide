@@ -374,6 +374,16 @@ export function Editor({
     [changeProject],
   );
 
+  const updateShowPageNumber = useCallback(
+    (showPageNumber: boolean) => changeProject((p) => ({ ...p, showPageNumber })),
+    [changeProject],
+  );
+
+  const updatePageNumberFormat = useCallback(
+    (pageNumberFormat: string | undefined) => changeProject((p) => ({ ...p, pageNumberFormat })),
+    [changeProject],
+  );
+
   const reorderSlides = useCallback(
     (from: number, to: number) => {
       changeProject((p) => {
@@ -711,6 +721,10 @@ export function Editor({
               onFontsChange={updateFonts}
               footerText={project.footerText}
               onFooterTextChange={updateFooterText}
+              showPageNumber={project.showPageNumber}
+              onShowPageNumberChange={updateShowPageNumber}
+              pageNumberFormat={project.pageNumberFormat}
+              onPageNumberFormatChange={updatePageNumberFormat}
               onChange={updateSlide}
               onDelete={() => {
                 if (selectedSlide.kind === 'commit') {

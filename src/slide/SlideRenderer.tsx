@@ -37,8 +37,11 @@ import type {
 import {
   DEFAULT_ANIMATION_DEFAULTS,
   DEFAULT_FOOTER_TEXT,
+  DEFAULT_PAGE_NUMBER_FORMAT,
+  formatPageNumber,
   resolveCommitMetaDisplay,
   resolveTerminalCommands,
+  resolveTextEyebrow,
 } from '../shared/types';
 import type { Appearance, ThemeFamilyId } from '../shared/themes';
 import { DEFAULT_APPEARANCE, DEFAULT_THEME, themeCssVars } from '../shared/themes';
@@ -86,6 +89,10 @@ export interface SlideRendererProps {
   fonts?: ProjectFonts;
   /** Custom text in the lower-left slide footer; empty hides the brand label. */
   footerText?: string;
+  /** Whether the lower-right page number is shown. */
+  showPageNumber?: boolean;
+  /** Page-number template supporting {page}/{total} with optional zero padding. */
+  pageNumberFormat?: string;
   /** Playback speed multiplier from the preview/deck transport. */
   playbackSpeed?: number;
 }
@@ -118,6 +125,8 @@ export function SlideRenderer({
   defaults = DEFAULT_ANIMATION_DEFAULTS,
   fonts,
   footerText = DEFAULT_FOOTER_TEXT,
+  showPageNumber = true,
+  pageNumberFormat = DEFAULT_PAGE_NUMBER_FORMAT,
   playbackSpeed = 1,
 }: SlideRendererProps) {
   let body: ReactNode;
@@ -155,13 +164,32 @@ export function SlideRenderer({
       style={{ ...themeCssVars(theme, appearance), ...projectFontCssVars(fonts) } as CSSProperties}
     >
       {body}
-      {slide.kind !== 'canvas' && <SlideFooter meta={meta} footerText={footerText} />}
+      {slide.kind !== 'canvas' && (
+        <SlideFooter
+          meta={meta}
+          footerText={footerText}
+          showPageNumber={showPageNumber}
+          pageNumberFormat={pageNumberFormat}
+        />
+      )}
     </div>
   );
 }
 
-function SlideFooter({ meta, footerText }: { meta: SlideMeta; footerText: string }) {
+function SlideFooter({
+  meta,
+  footerText,
+  showPageNumber,
+  pageNumberFormat,
+}: {
+  meta: SlideMeta;
+  footerText: string;
+  showPageNumber: boolean;
+  pageNumberFormat: string;
+}) {
   const hasGlyph = footerText.startsWith('{');
+  const isDefaultFormat = pageNumberFormat === DEFAULT_PAGE_NUMBER_FORMAT;
+  const pageLabel = formatPageNumber(pageNumberFormat, meta.index + 1, meta.total);
   return (
     <footer className="ps-footer">
       {footerText.length > 0 && (
@@ -170,9 +198,17 @@ function SlideFooter({ meta, footerText }: { meta: SlideMeta; footerText: string
           <span className="ps-footer-brand-text">{hasGlyph ? footerText.slice(1) : footerText}</span>
         </span>
       )}
-      <span className="ps-footer-index">
-        {pad2(meta.index + 1)} <i>/</i> {pad2(meta.total)}
-      </span>
+      {showPageNumber && pageLabel.length > 0 && (
+        <span className="ps-footer-index">
+          {isDefaultFormat ? (
+            <>
+              {pad2(meta.index + 1)} <i>/</i> {pad2(meta.total)}
+            </>
+          ) : (
+            pageLabel
+          )}
+        </span>
+      )}
     </footer>
   );
 }
@@ -1256,14 +1292,17 @@ function GeneratedTree({ nodes, depth }: { nodes: TreeNode[]; depth: number }) {
 
 function TextView({ slide, snapshot }: { slide: TextSlide; snapshot?: TextSnapshot }) {
   const visibleChars = snapshot?.visibleChars;
+  const eyebrow = resolveTextEyebrow(slide);
   if (slide.layout === 'hero') {
     return (
       <div className="text-slide text-hero">
         <div className="hero-inner">
-          <div className="hero-kicker">
-            <span className="hero-kicker-line" />
-            A STORY IN CODE
-          </div>
+          {eyebrow && (
+            <div className="hero-kicker">
+              <span className="hero-kicker-line" />
+              {eyebrow}
+            </div>
+          )}
           {slide.title && <h1 className="hero-title">{slide.title}</h1>}
           <MarkdownView source={slide.markdown} className="hero-markdown" visibleChars={visibleChars} />
         </div>
@@ -1275,10 +1314,12 @@ function TextView({ slide, snapshot }: { slide: TextSlide; snapshot?: TextSnapsh
   return (
     <div className="text-slide text-content">
       <div className="text-content-inner">
-        <div className="eyebrow-line">
-          <span className="eyebrow-square" />
-          A NOTE
-        </div>
+        {eyebrow && (
+          <div className="eyebrow-line">
+            <span className="eyebrow-square" />
+            {eyebrow}
+          </div>
+        )}
         {slide.title && <h1 className="content-title">{slide.title}</h1>}
         <div className="content-rule" />
         <MarkdownView source={slide.markdown} className="content-markdown" visibleChars={visibleChars} />

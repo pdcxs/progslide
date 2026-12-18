@@ -424,6 +424,79 @@ try {
   await items.nth(3).click();
   await page.waitForFunction(() => document.querySelectorAll('.editor-stage-frame .code-line').length === 28);
   assert.equal(await page.locator('.editor-stage-frame .ps-footer-brand-text').innerText(), 'PROGSLIDE');
+
+  // Page-number style: a project-level template with {page}/{total} tokens,
+  // presets, padded numbers, custom Chinese text, and a show/hide toggle.
+  const pageStyleInput = page.getByLabel('右下角页码样式');
+  const pageNumberToggle = page.getByLabel('显示右下角页码');
+  const footerIndex = page.locator('.editor-stage-frame .ps-footer-index');
+  assert.equal(await pageStyleInput.inputValue(), '{page:2} / {total:2}');
+  assert.equal((await footerIndex.innerText()).replace(/\s+/g, ' ').trim(), '04 / 07');
+  assert.equal(await pageNumberToggle.isChecked(), true);
+  await pageStyleInput.fill('第 {page} 页 / 共 {total} 页');
+  await page.waitForTimeout(180);
+  assert.equal((await footerIndex.innerText()).trim(), '第 4 页 / 共 7 页');
+  await page.locator('.footer-page-number-presets').getByRole('button', { name: '1 / 7', exact: true }).click();
+  await page.waitForTimeout(160);
+  assert.equal((await footerIndex.innerText()).trim(), '4 / 7');
+  await pageStyleInput.fill('{page:2}');
+  await page.waitForTimeout(160);
+  assert.equal((await footerIndex.innerText()).trim(), '04');
+  await pageNumberToggle.uncheck();
+  await page.waitForTimeout(160);
+  assert.equal(await page.locator('.editor-stage-frame .ps-footer-index').count(), 0, 'hiding the page number removes only the right footer label');
+  assert.equal(await page.locator('.editor-stage-frame .ps-footer').count(), 1);
+  assert.equal(await page.locator('.editor-stage-frame .ps-footer-brand-text').innerText(), 'PROGSLIDE');
+  await pageNumberToggle.check();
+  await page.waitForTimeout(160);
+  assert.equal((await page.locator('.editor-stage-frame .ps-footer-index').innerText()).trim(), '04');
+  await pageStyleInput.fill('第 {page} 页 / 共 {total} 页');
+  await page.waitForTimeout(160);
+  console.log('✓ project page number supports templates, presets, padding, custom wording and show/hide');
+
+  // Eyebrow above text-slide titles is per-slide editable with layout defaults,
+  // can be hidden by clearing it, and follows the project-level page number style.
+  const eyebrowInput = page.getByLabel('标题上方引导小字');
+  await items.nth(6).click();
+  await page.waitForSelector('.editor-stage-frame .eyebrow-line');
+  assert.equal(await eyebrowInput.inputValue(), 'A NOTE');
+  assert.equal((await page.locator('.editor-stage-frame .eyebrow-line').innerText()).trim(), 'A NOTE');
+  assert.equal((await footerIndex.innerText()).trim(), '第 7 页 / 共 7 页', 'custom page-number style is project-wide');
+  await eyebrowInput.fill('MY NOTES');
+  await page.waitForTimeout(180);
+  assert.equal((await page.locator('.editor-stage-frame .eyebrow-line').innerText()).trim(), 'MY NOTES');
+  await page.screenshot({ path: path.join(OUT, '02f-custom-eyebrow.png') });
+  await eyebrowInput.fill('');
+  await page.waitForTimeout(160);
+  assert.equal(await page.locator('.editor-stage-frame .eyebrow-line').count(), 0, 'clearing the eyebrow hides the whole line');
+  assert.equal(await page.locator('.editor-stage-frame .content-title').innerText(), '代码的历史，也是思考的历史。');
+  await page.locator('.eyebrow-field-row').getByRole('button', { name: '恢复默认' }).click();
+  await page.waitForTimeout(160);
+  assert.equal(await eyebrowInput.inputValue(), 'A NOTE');
+  assert.equal(await page.locator('.editor-stage-frame .eyebrow-line').count(), 1);
+  await items.nth(0).click();
+  await page.waitForSelector('.editor-stage-frame .hero-kicker');
+  assert.equal(await eyebrowInput.inputValue(), 'A STORY IN CODE');
+  assert.match(await page.locator('.editor-stage-frame .hero-kicker').innerText(), /A STORY IN CODE/);
+  await eyebrowInput.fill('OPENING NOTE');
+  await page.waitForTimeout(160);
+  assert.match(await page.locator('.editor-stage-frame .hero-kicker').innerText(), /OPENING NOTE/);
+  await page.locator('.eyebrow-field-row').getByRole('button', { name: '恢复默认' }).click();
+  await page.waitForTimeout(160);
+  assert.equal(await eyebrowInput.inputValue(), 'A STORY IN CODE');
+  assert.match(await page.locator('.editor-stage-frame .hero-kicker').innerText(), /A STORY IN CODE/);
+  console.log('✓ text slide eyebrow defaults, custom labels, hidden state and reset work for content and hero layouts');
+
+  // Restore all footer defaults before the rest of the demo flows and screenshots.
+  await page.locator('.footer-brand-panel').getByRole('button', { name: '恢复默认' }).click();
+  await page.waitForTimeout(200);
+  assert.equal(await pageStyleInput.inputValue(), '{page:2} / {total:2}');
+  assert.equal(await pageNumberToggle.isChecked(), true);
+  assert.equal((await footerIndex.innerText()).replace(/\s+/g, ' ').trim(), '01 / 07');
+  await items.nth(3).click();
+  await page.waitForFunction(() => document.querySelectorAll('.editor-stage-frame .code-line').length === 28);
+  assert.equal(await footerInput.inputValue(), '{PROGSLIDE');
+  assert.equal((await footerIndex.innerText()).replace(/\s+/g, ' ').trim(), '04 / 07');
   console.log('✓ project footer text is customizable, follows all non-Canvas slides, can be hidden and reset');
 
   const oldTotalText = await page.locator('.preview-time').innerText();

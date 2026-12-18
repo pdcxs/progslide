@@ -30,6 +30,8 @@ import type {
 } from '../shared/types';
 import {
   DEFAULT_FOOTER_TEXT,
+  DEFAULT_PAGE_NUMBER_FORMAT,
+  DEFAULT_TEXT_EYEBROWS,
   DELETE_MODE_LABEL,
   ENTRANCE_LABEL,
   PAUSE_MODE_LABEL,
@@ -37,6 +39,7 @@ import {
   clampTypingSpeed,
   resolveCommitMetaDisplay,
   resolveTerminalCommands,
+  resolveTextEyebrow,
 } from '../shared/types';
 import { baseName } from '../shared/program';
 import { markdownUnits } from '../shared/markdownBlocks';
@@ -105,6 +108,10 @@ export interface InspectorProps {
   onFontsChange: (patch: Partial<ProjectFonts>) => void;
   footerText?: string;
   onFooterTextChange: (footerText: string | undefined) => void;
+  showPageNumber?: boolean;
+  onShowPageNumberChange: (show: boolean) => void;
+  pageNumberFormat?: string;
+  onPageNumberFormatChange: (format: string | undefined) => void;
   onChange: (next: Slide) => void;
   onDelete: () => void;
   onDuplicate: () => void;
@@ -129,6 +136,10 @@ export function Inspector({
   onFontsChange,
   footerText,
   onFooterTextChange,
+  showPageNumber,
+  onShowPageNumberChange,
+  pageNumberFormat,
+  onPageNumberFormatChange,
   onChange,
   onDelete,
   onDuplicate,
@@ -183,7 +194,14 @@ export function Inspector({
         />
         <DefaultsControls defaults={defaults} onDefaultsChange={onDefaultsChange} />
         <FontControls fonts={fonts} onFontsChange={onFontsChange} />
-        <FooterBrandControls footerText={footerText} onFooterTextChange={onFooterTextChange} />
+        <FooterBrandControls
+          footerText={footerText}
+          onFooterTextChange={onFooterTextChange}
+          showPageNumber={showPageNumber}
+          onShowPageNumberChange={onShowPageNumberChange}
+          pageNumberFormat={pageNumberFormat}
+          onPageNumberFormatChange={onPageNumberFormatChange}
+        />
         <section className="panel-section start-gate-section" aria-label="首段动画设置">
           <div className="focus-lens-row">
             <div>
@@ -358,12 +376,32 @@ function FontControls({
 function FooterBrandControls({
   footerText,
   onFooterTextChange,
+  showPageNumber,
+  onShowPageNumberChange,
+  pageNumberFormat,
+  onPageNumberFormatChange,
 }: {
   footerText?: string;
   onFooterTextChange: (footerText: string | undefined) => void;
+  showPageNumber?: boolean;
+  onShowPageNumberChange: (show: boolean) => void;
+  pageNumberFormat?: string;
+  onPageNumberFormatChange: (format: string | undefined) => void;
 }) {
   const value = footerText ?? DEFAULT_FOOTER_TEXT;
-  const customized = footerText !== undefined && footerText !== DEFAULT_FOOTER_TEXT;
+  const formatValue = pageNumberFormat ?? DEFAULT_PAGE_NUMBER_FORMAT;
+  const showNumber = showPageNumber !== false;
+  const customized =
+    (footerText !== undefined && footerText !== DEFAULT_FOOTER_TEXT) ||
+    !showNumber ||
+    formatValue !== DEFAULT_PAGE_NUMBER_FORMAT;
+  const presets = [
+    { label: '01 / 07', value: DEFAULT_PAGE_NUMBER_FORMAT },
+    { label: '1 / 7', value: '{page} / {total}' },
+    { label: '第 1 / 7 页', value: '第 {page} / {total} 页' },
+    { label: '仅当前页 01', value: '{page:2}' },
+    { label: '01 — 07', value: '{page:2} — {total:2}' },
+  ];
   return (
     <section className="panel-section footer-brand-panel" aria-label="幻灯片页脚文字">
       <div className="section-title-row">
@@ -372,13 +410,17 @@ function FooterBrandControls({
           type="button"
           className="fonts-reset-btn"
           disabled={!customized}
-          onClick={() => onFooterTextChange(undefined)}
+          onClick={() => {
+            onFooterTextChange(undefined);
+            onShowPageNumberChange(true);
+            onPageNumberFormatChange(undefined);
+          }}
         >
           恢复默认
         </button>
       </div>
       <p className="field-help">
-        {'项目级设置：这段文字显示在除 Canvas 外每页的左下角。以 { 开头时首个 { 会使用强调色；清空可隐藏左下角文字，右下角页码仍保留。'}
+        项目级设置：左下角文字与右下角页码都会同步到编辑器、放映、总览和离线导出；Canvas 页面保持全幅设计，不显示幻灯片页脚。
       </p>
       <Field label="左下角文字" hint="例如你的名字、团队名或活动名称；中英文都支持，最多 80 个字符。">
         <input
@@ -391,6 +433,45 @@ function FooterBrandControls({
           spellCheck={false}
         />
       </Field>
+      <div className="footer-page-number-panel">
+        <div className="footer-page-number-toggle">
+          <div>
+            <span className="ui-field-label">右下角页码</span>
+            <p className="field-help">关闭后右下角不显示页码，左下角文字不受影响。</p>
+          </div>
+          <Toggle
+            checked={showNumber}
+            onChange={onShowPageNumberChange}
+            ariaLabel="显示右下角页码"
+          />
+        </div>
+        <Field
+          label="页码样式"
+          hint={'用 {page} 表示当前页、{total} 表示总页数；加 :2 会补零（{page:2} → 01）。可输入任意文字或标点，例如「第 {page} 页 / 共 {total} 页」；清空则不显示页码。'}
+        >
+          <input
+            className="ps-input ps-mono"
+            value={formatValue}
+            onChange={(e) => onPageNumberFormatChange(e.target.value)}
+            placeholder={DEFAULT_PAGE_NUMBER_FORMAT}
+            aria-label="右下角页码样式"
+            maxLength={80}
+            spellCheck={false}
+          />
+        </Field>
+        <div className="footer-page-number-presets" role="group" aria-label="页码样式预设">
+          {presets.map((preset) => (
+            <button
+              type="button"
+              key={preset.value}
+              className={formatValue === preset.value ? 'is-active' : ''}
+              onClick={() => onPageNumberFormatChange(preset.value)}
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
+      </div>
     </section>
   );
 }
@@ -1086,6 +1167,8 @@ const TEXT_UNIT_KIND_LABEL: Record<string, string> = {
 
 function TextFields({ slide, onChange }: { slide: TextSlide; onChange: (next: Slide) => void }) {
   const patch = (next: Partial<TextSlide>) => onChange({ ...slide, ...next });
+  const eyebrowValue = resolveTextEyebrow(slide);
+  const defaultEyebrow = DEFAULT_TEXT_EYEBROWS[slide.layout];
   const units = markdownUnits(slide.markdown);
   const revealOnSpace = slide.revealOnSpace ?? [];
   const revealSet = new Set(revealOnSpace);
@@ -1120,6 +1203,30 @@ function TextFields({ slide, onChange }: { slide: TextSlide; onChange: (next: Sl
             placeholder="这一页的标题"
             aria-label="文本标题"
           />
+        </Field>
+        <Field
+          label="标题上方引导小字"
+          hint="显示在标题上方；留空可隐藏，不影响正文。未自定义时正文卡片默认 A NOTE，封面标题默认 A STORY IN CODE。"
+        >
+          <div className="eyebrow-field-row">
+            <input
+              className="ps-input ps-mono"
+              value={eyebrowValue}
+              onChange={(e) => patch({ eyebrow: e.target.value })}
+              placeholder={defaultEyebrow}
+              aria-label="标题上方引导小字"
+              maxLength={60}
+              spellCheck={false}
+            />
+            <button
+              type="button"
+              className="fonts-reset-btn"
+              disabled={slide.eyebrow === undefined}
+              onClick={() => patch({ eyebrow: undefined })}
+            >
+              恢复默认
+            </button>
+          </div>
         </Field>
         <Field
           label="正文（轻量 Markdown）"

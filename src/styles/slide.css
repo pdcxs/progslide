@@ -1119,17 +1119,13 @@
   margin-top: 8px;
 }
 
-.terminal-history-command {
+.terminal-history-command,
+.terminal-active-command {
   margin-top: 12px;
 }
 
-.terminal-history-command:first-child {
+.terminal-body > .terminal-command-line:first-child {
   margin-top: 0;
-}
-
-.terminal-history-output {
-  margin-top: 4px;
-  opacity: 0.86;
 }
 
 .terminal-output-line {
@@ -1137,7 +1133,9 @@
   overflow-wrap: anywhere;
   color: var(--th-text-soft);
   white-space: pre-wrap;
-  animation: ps-term-line-in 0.18s ease-out both;
+  /* Appear atomically: fading each revealed line (or replaying it when it moves
+     into history) read as a flicker on light slides. Reflow motion for text is
+     handled separately by the Markdown FLIP layer. */
 }
 
 .terminal-output-line.is-error {
@@ -1276,17 +1274,6 @@
 
 .generated-foot svg {
   color: var(--th-accent);
-}
-
-@keyframes ps-term-line-in {
-  from {
-    opacity: 0;
-    transform: translateY(3px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
 }
 
 @keyframes ps-gen-in {

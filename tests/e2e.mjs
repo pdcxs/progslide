@@ -974,6 +974,19 @@ try {
   await offline.waitForTimeout(320);
   const typed2 = await offline.locator('.terminal-typed').innerText();
   assert.equal(typed1, typed2, 'exported player must pause with Space');
+  await offline.evaluate(() => {
+    const recorder = { activeFrames: 0, flickerFrames: 0 };
+    window.__terminalLineFrames = recorder;
+    const tick = () => {
+      const line = document.querySelector('.terminal-active-output .terminal-output-line');
+      if (line) {
+        recorder.activeFrames++;
+        if (Number(getComputedStyle(line).opacity) < 0.999 || line.getAnimations().length > 0) recorder.flickerFrames++;
+      }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
   await offline.keyboard.press('Space'); // resume
   await offline.waitForSelector('.deck-phase-dot[data-phase="playing"]');
   // The Pulse terminal slide now plays two commands: first cargo new, then cd pulse.
@@ -989,6 +1002,18 @@ try {
   assert.match(await offline.locator('.terminal-history-command').innerText(), /cargo new pulse --bin/);
   assert.match(await offline.locator('.terminal-history-output').innerText(), /Creating binary/);
   assert.match(await offline.locator('.terminal-typed').innerText(), /cd/);
+  // Completed output becomes history without replaying the line-in fade,
+  // dimming, or changing its vertical rhythm (no flash when the next command starts).
+  assert.equal(await offline.locator('.terminal-history-output').evaluate((el) => getComputedStyle(el).marginTop), '8px');
+  const historyLineStyle = await offline.locator('.terminal-history-output .terminal-output-line').first().evaluate((el) => ({
+    opacity: getComputedStyle(el).opacity,
+    animations: el.getAnimations().length,
+  }));
+  assert.equal(historyLineStyle.opacity, '1');
+  assert.equal(historyLineStyle.animations, 0);
+  const terminalLineFrames = await offline.evaluate(() => window.__terminalLineFrames);
+  assert.ok(terminalLineFrames.activeFrames > 0, 'the first command output should be sampled while it is active');
+  assert.equal(terminalLineFrames.flickerFrames, 0, 'revealed terminal lines must not fade from transparent or replay an entrance animation');
   await offline.screenshot({ path: path.join(OUT, '07a-terminal-multi-command.png') });
   await goToDeckSlide(offline, 6);
   await offline.waitForTimeout(1200);

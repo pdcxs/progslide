@@ -544,6 +544,7 @@ describe('commit program', () => {
   });
 
   it('offers adjustable deletion speed and block vs character-by-character deletion', () => {
+    expect(DEFAULT_ANIMATION_DEFAULTS.deleteSpeed).toBe(20);
     const removal = file({
       path: 'src/remove.ts',
       oldContent: 'keep one\nremove me\nkeep two\n',
@@ -763,6 +764,10 @@ describe('commit program', () => {
 
   it('sets a file-switch transition on the new file and clears it before its content starts', () => {
     const program = buildCommitProgram(slide);
+    expect(program.steps.find((s) => s.action?.type === 'start-file' && s.action.index === 1)?.duration).toBe(820);
+    expect(
+      program.steps.find((s) => s.action?.type === 'file-event' && s.action.kind === 'created')?.duration,
+    ).toBe(980);
     let snap = program.initial as CommitSnapshot;
     let switches = 0;
     for (const step of program.steps) {
@@ -824,11 +829,11 @@ describe('commit program', () => {
       appearance: 'dark',
     } as unknown as Project;
     const migrated = normalizeProject(oldProject);
-    expect(migrated.behaviorVersion).toBe(2);
+    expect(migrated.behaviorVersion).toBe(3);
     expect(migrated.defaults).toEqual({
       typingSpeed: 10,
       zoomScale: 1.2,
-      deleteSpeed: 40,
+      deleteSpeed: 20,
       deleteMode: 'block',
     });
     expect(migrated.slides[0].startOnSpace).toBe(true);
@@ -843,6 +848,23 @@ describe('commit program', () => {
       defaults: { typingSpeed: 60, zoomScale: 1.2 },
     });
     expect(explicitAfterMigration.defaults.typingSpeed).toBe(60);
+
+    // v2 shipped with deleteSpeed 40 as its default; move it to the new 20 once.
+    const v2 = normalizeProject({
+      ...oldProject,
+      behaviorVersion: 2,
+      defaults: { typingSpeed: 10, zoomScale: 1.2, deleteSpeed: 40, deleteMode: 'block' },
+    } as unknown as Project);
+    expect(v2.behaviorVersion).toBe(3);
+    expect(v2.defaults.deleteSpeed).toBe(20);
+    const explicitDelete = normalizeProject({ ...v2, defaults: { ...v2.defaults, deleteSpeed: 40 } });
+    expect(explicitDelete.defaults.deleteSpeed).toBe(40);
+    const nonDefaultDelete = normalizeProject({
+      ...oldProject,
+      behaviorVersion: 2,
+      defaults: { typingSpeed: 10, zoomScale: 1.2, deleteSpeed: 25, deleteMode: 'block' },
+    } as unknown as Project);
+    expect(nonDefaultDelete.defaults.deleteSpeed).toBe(25);
 
     // After migration an explicit choice to auto-play is preserved on later loads.
     const optedOut = normalizeProject({

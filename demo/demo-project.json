@@ -330,8 +330,8 @@
   "defaults": {
     "typingSpeed": 10,
     "zoomScale": 1.2,
-    "deleteSpeed": 40,
+    "deleteSpeed": 20,
     "deleteMode": "block"
   },
-  "behaviorVersion": 2
+  "behaviorVersion": 3
 }

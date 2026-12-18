@@ -404,7 +404,12 @@ export function DeckPlayer({ project, startIndex = 0, onExit, standalone = false
               slide={currentSlide}
               snapshot={playback.snapshot}
               meta={{ index, total: slides.length }}
-              animateIn={!isWaitingAtStart}
+              // Keep the entrance class mounted from the first frame. Toggling
+              // it when Space leaves the start gate used to replay the CSS
+              // entrance from opacity:0 and flash the whole slide. The entrance
+              // transition may run behind the waiting overlay; the content
+              // timeline still waits for Space.
+              animateIn
               theme={project.theme}
               appearance={project.appearance}
               defaults={project.defaults}

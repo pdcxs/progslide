@@ -28,7 +28,7 @@ export interface AnimationDefaults {
 export const DEFAULT_ANIMATION_DEFAULTS: AnimationDefaults = {
   typingSpeed: 10,
   zoomScale: 1.2,
-  deleteSpeed: 40,
+  deleteSpeed: 20,
   deleteMode: 'block',
 };
 

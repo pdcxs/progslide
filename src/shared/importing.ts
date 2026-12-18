@@ -113,7 +113,7 @@ export function makeProjectFromRepo(info: RepoInspect, slides: CommitSlide[]): P
     theme: DEFAULT_THEME,
     appearance: DEFAULT_APPEARANCE,
     defaults: { ...DEFAULT_ANIMATION_DEFAULTS },
-    behaviorVersion: 2,
+    behaviorVersion: 3,
   };
 }
 
@@ -127,6 +127,10 @@ export function normalizeProject(project: Project): Project {
   // old default during the one-time migration so upgraded projects actually
   // receive the new requested default of 10 unless they had changed it.
   const legacyDefaultSpeed = migrateGateDefaults && project.defaults?.typingSpeed === 60;
+  // v2 shipped with 40 chars/sec as the deletion default. Move that old
+  // default to the new requested 20 once; values chosen afterwards persist.
+  const migrateDeleteDefault =
+    (project.behaviorVersion ?? 1) < 3 && project.defaults?.deleteSpeed === 40;
   const requestedDefaultSpeed = legacyDefaultSpeed
     ? DEFAULT_ANIMATION_DEFAULTS.typingSpeed
     : typeof project.defaults?.typingSpeed === 'number'
@@ -153,14 +157,16 @@ export function normalizeProject(project: Project): Project {
       zoomScale:
         typeof project.defaults?.zoomScale === 'number' ? project.defaults.zoomScale : DEFAULT_ANIMATION_DEFAULTS.zoomScale,
       deleteSpeed:
-        typeof project.defaults?.deleteSpeed === 'number'
-          ? project.defaults.deleteSpeed
-          : DEFAULT_ANIMATION_DEFAULTS.deleteSpeed,
+        migrateDeleteDefault
+          ? DEFAULT_ANIMATION_DEFAULTS.deleteSpeed
+          : typeof project.defaults?.deleteSpeed === 'number'
+            ? project.defaults.deleteSpeed
+            : DEFAULT_ANIMATION_DEFAULTS.deleteSpeed,
       deleteMode:
         project.defaults?.deleteMode === 'typing' || project.defaults?.deleteMode === 'block'
           ? project.defaults.deleteMode
           : DEFAULT_ANIMATION_DEFAULTS.deleteMode,
     },
-    behaviorVersion: 2,
+    behaviorVersion: 3,
   };
 }

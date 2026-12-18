@@ -272,7 +272,7 @@ try {
   assert.equal(await page.getByLabel('设置弹窗的统一打字速度').getAttribute('min'), '5');
   assert.equal(await page.getByLabel('设置弹窗的统一打字速度').getAttribute('max'), '60');
   assert.equal(await page.getByLabel('设置弹窗的统一放大比例').inputValue(), '120');
-  assert.equal(await page.getByLabel('设置弹窗的统一删除速度').inputValue(), '40');
+  assert.equal(await page.getByLabel('设置弹窗的统一删除速度').inputValue(), '20');
   assert.match(
     await page.locator('.animation-settings-dialog .segmented[aria-label="设置弹窗的统一删除方式"] button.is-active').innerText(),
     /整块删除/,
@@ -287,7 +287,7 @@ try {
   await page.locator('.animation-settings-dialog .btn-primary').click();
   await page.waitForSelector('.animation-settings-dialog', { state: 'detached' });
   await page.waitForTimeout(200);
-  assert.equal(await page.getByLabel('全局删除速度').inputValue(), '40');
+  assert.equal(await page.getByLabel('全局删除速度').inputValue(), '20');
   assert.match(
     await page.locator('.inspector .segmented[aria-label="全局删除方式"] button.is-active').innerText(),
     /整块删除/,
@@ -377,6 +377,14 @@ try {
   assert.match(customFontStyle?.uiVar ?? '', /Inter/);
   assert.match(customFontStyle?.codeVar ?? '', /Fira Code/);
   await page.screenshot({ path: path.join(OUT, '02d-custom-fonts.png') });
+  // The same project-level code font follows to other slide kinds.
+  await items.nth(1).click();
+  await page.waitForSelector('.editor-stage-frame .terminal-typed');
+  const terminalFont = await page.locator('.editor-stage-frame .terminal-typed').evaluate((el) => getComputedStyle(el).fontFamily);
+  assert.match(terminalFont, /Fira Code/, 'global code font should also apply to the terminal slide');
+  await items.nth(3).click();
+  await page.waitForFunction(() => document.querySelectorAll('.editor-stage-frame .code-line').length === 28);
+  await page.waitForTimeout(160);
   await page.locator('.fonts-panel').getByRole('button', { name: '恢复默认' }).click();
   await page.waitForTimeout(260);
   assert.equal(await codeFontInput.inputValue(), '');
@@ -398,6 +406,18 @@ try {
     await page.locator('.file-leaf.is-created').first().evaluate((el) => getComputedStyle(el).animationName),
     'none',
   );
+  const creationMotion = await page.evaluate(() => {
+    const card = document.querySelector('.file-event-card');
+    const row = document.querySelector('.file-leaf.is-created');
+    if (!card || !row) return null;
+    return {
+      cardDuration: getComputedStyle(card).animationDuration,
+      rowDuration: getComputedStyle(row).animationDuration,
+      cardEase: getComputedStyle(card).animationTimingFunction,
+    };
+  });
+  assert.ok(parseFloat(creationMotion?.cardDuration ?? '0') >= 0.7, `creation card should linger: ${JSON.stringify(creationMotion)}`);
+  assert.ok(parseFloat(creationMotion?.rowDuration ?? '0') >= 0.9, `created tree row should animate slowly: ${JSON.stringify(creationMotion)}`);
   await page.waitForTimeout(180);
   await page.screenshot({ path: path.join(OUT, '03-file-created.png') });
 
@@ -414,7 +434,16 @@ try {
   await page.screenshot({ path: path.join(OUT, '04-waiting-for-space.png') });
   // Record the short-lived switch animation so slower CI timing cannot miss it.
   await page.evaluate(() => {
-    const seen = { card: false, cardText: '', enter: false, event: false, activeTab: '' };
+    const seen = {
+      card: false,
+      cardText: '',
+      enter: false,
+      event: false,
+      activeTab: '',
+      cardDuration: '',
+      enterDuration: '',
+      cardEase: '',
+    };
     window.__seenSwitch = seen;
     const tick = () => {
       const card = document.querySelector('.file-switch-card');
@@ -424,6 +453,9 @@ try {
         seen.cardText = card.textContent.replace(/\s+/g, ' ').trim();
         seen.enter = getComputedStyle(incoming).animationName === 'ps-file-enter';
         seen.activeTab = document.querySelector('.file-tab.is-active')?.textContent ?? '';
+        seen.cardDuration = getComputedStyle(card).animationDuration;
+        seen.enterDuration = getComputedStyle(incoming).animationDuration;
+        seen.cardEase = getComputedStyle(card).animationTimingFunction;
       }
       const eventCard = document.querySelector('.file-event-card');
       if (eventCard?.textContent?.includes('lib.rs')) seen.event = true;
@@ -444,6 +476,8 @@ try {
   assert.match(switchSeen.cardText, /切换文件[\s\S]*bucket\.rs[\s\S]*lib\.rs/);
   assert.match(switchSeen.activeTab, /lib\.rs/);
   assert.equal(switchSeen.enter, true);
+  assert.ok(parseFloat(switchSeen.cardDuration) >= 0.75, `file switch card should linger longer: ${JSON.stringify(switchSeen)}`);
+  assert.ok(parseFloat(switchSeen.enterDuration) >= 0.7, `incoming code transition should be slower: ${JSON.stringify(switchSeen)}`);
   await page.waitForFunction(
     () => document.querySelector('.preview-step-label')?.textContent?.includes('等待按空格继续 · 新建文件'),
     null,
@@ -794,8 +828,41 @@ try {
   await page.waitForFunction(() => !document.fullscreenElement);
   await page.waitForSelector('.deck-waiting', { timeout: 3000 });
   assert.match(await page.locator('.deck-waiting').innerText(), /按空格开始播放/);
+  // The entrance class is already mounted while waiting at the start gate.
+  // Pressing Space must not re-add it and flash the whole slide from opacity 0.
+  const gateSlideClass = await page.locator('.deck-stage .ps-slide').getAttribute('class');
+  await page.evaluate(() => {
+    const samples = [];
+    window.__startGateOpacity = samples;
+    let stop = false;
+    window.__stopStartGateSample = () => {
+      stop = true;
+    };
+    const tick = () => {
+      if (stop) return;
+      const el = document.querySelector('.deck-stage .ps-slide');
+      if (el) samples.push(Number(getComputedStyle(el).opacity));
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
   await page.keyboard.press('Space');
   await page.waitForSelector('.deck-phase-dot[data-phase="playing"]', { timeout: 3000 });
+  await page.waitForTimeout(220);
+  assert.equal(
+    await page.locator('.deck-stage .ps-slide').getAttribute('class'),
+    gateSlideClass,
+    'pressing Space must keep the same entrance animation, not restart it with a flash',
+  );
+  const gateOpacities = await page.evaluate(() => {
+    window.__stopStartGateSample?.();
+    return window.__startGateOpacity;
+  });
+  assert.ok(gateOpacities.length > 8);
+  assert.ok(
+    Math.min(...gateOpacities) > 0.99,
+    `leaving the start gate must not dip the slide opacity: ${JSON.stringify(gateOpacities)}`,
+  );
   // Next stop: after the first file, before switching to the next.
   await page.waitForSelector('.deck-phase-dot[data-phase="waiting"]', { timeout: 7000 });
   assert.match(await page.locator('.deck-waiting').innerText(), /按空格继续下一段[\s\S]*按文件/);
@@ -1287,6 +1354,8 @@ try {
       firstHunkFailure: null,
       scrollChanges: 0,
       lastScrollTop: -1,
+      scrollDirection: 0,
+      scrollReversals: 0,
     };
     window.__scrollCheck = state;
     const sample = () => {
@@ -1308,7 +1377,15 @@ try {
         }
         state.maxScrollTop = Math.max(state.maxScrollTop, viewport.scrollTop);
         const top = Math.round(viewport.scrollTop);
-        if (state.lastScrollTop >= 0 && top !== state.lastScrollTop) state.scrollChanges++;
+        if (state.lastScrollTop >= 0 && top !== state.lastScrollTop) {
+          state.scrollChanges++;
+          const delta = top - state.lastScrollTop;
+          if (Math.abs(delta) >= 1) {
+            const direction = Math.sign(delta);
+            if (state.scrollDirection !== 0 && direction !== state.scrollDirection) state.scrollReversals++;
+            state.scrollDirection = direction;
+          }
+        }
         state.lastScrollTop = top;
         // Whenever the focused hunk is small enough to fit, prefer showing all
         // of its changed rows (the active line is necessarily among them).
@@ -1358,6 +1435,11 @@ try {
   assert.ok(
     scrollResult.scrollChanges > 10,
     `scroll position should ease through intermediate values rather than only jumping: ${JSON.stringify(scrollResult)}`,
+  );
+  assert.equal(
+    scrollResult.scrollReversals,
+    0,
+    `the scroll easing must not overshoot and bounce back: ${JSON.stringify(scrollResult)}`,
   );
   assert.equal(await page.locator('.editor-stage-frame .code-line').count(), 96);
   await page.screenshot({ path: path.join(OUT, '13-long-file-scroll.png') });
@@ -1457,8 +1539,8 @@ try {
   // Choose character-by-character deletion and lower its speed from the dialog.
   await page.locator('.btn-animation-settings').click();
   await page.waitForSelector('.animation-settings-dialog');
-  assert.equal(await page.getByLabel('设置弹窗的统一删除速度').inputValue(), '40');
-  await setRangeInput(page.getByLabel('设置弹窗的统一删除速度'), 20);
+  assert.equal(await page.getByLabel('设置弹窗的统一删除速度').inputValue(), '20');
+  await setRangeInput(page.getByLabel('设置弹窗的统一删除速度'), 15);
   await page.locator('.animation-settings-dialog .segmented[aria-label="设置弹窗的统一删除方式"] button').filter({ hasText: '逐字删除' }).click();
   await page.waitForTimeout(320);
   assert.match(
@@ -1468,7 +1550,7 @@ try {
   await page.locator('.animation-settings-dialog .btn-primary').click();
   await page.waitForSelector('.animation-settings-dialog', { state: 'detached' });
   await page.waitForTimeout(200);
-  assert.equal(await page.getByLabel('删除速度（字符每秒）').inputValue(), '20');
+  assert.equal(await page.getByLabel('删除速度（字符每秒）').inputValue(), '15');
   assert.match(await page.locator('.inspector .segmented[aria-label="删除方式"] button.is-active').innerText(), /逐字删除/);
 
   await page.evaluate(() => {

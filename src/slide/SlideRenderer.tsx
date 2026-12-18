@@ -236,7 +236,13 @@ function CommitView({
   const tabsRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const prevFocusRef = useRef<string | null>(null);
-  const scrollAnimRef = useRef<number | null>(null);
+  const scrollAnimRef = useRef<{
+    frame: number;
+    from: number;
+    to: number;
+    startedAt: number;
+    duration: number;
+  } | null>(null);
   const scrollIgnoreUntilRef = useRef(0);
   const focusLensOn = slide.focusLens !== false;
   const zoomScale = resolveZoomScale(slide, defaults);
@@ -309,12 +315,22 @@ function CommitView({
     const v = viewportRef.current;
     prevFocusRef.current = null;
     if (scrollAnimRef.current !== null) {
-      cancelAnimationFrame(scrollAnimRef.current);
+      cancelAnimationFrame(scrollAnimRef.current.frame);
       scrollAnimRef.current = null;
     }
     scrollIgnoreUntilRef.current = performance.now() + 90;
     if (v) v.scrollTop = 0;
   }, [snapshot.activeFileIndex, selectedContextPath]);
+
+  useEffect(
+    () => () => {
+      if (scrollAnimRef.current !== null) {
+        cancelAnimationFrame(scrollAnimRef.current.frame);
+        scrollAnimRef.current = null;
+      }
+    },
+    [],
+  );
 
   useLayoutEffect(() => {
     const v = viewportRef.current;
@@ -323,7 +339,7 @@ function CommitView({
     const maxScrollTop = () => Math.max(0, v.scrollHeight - v.clientHeight);
     const scrollInstantly = (next: number) => {
       if (scrollAnimRef.current !== null) {
-        cancelAnimationFrame(scrollAnimRef.current);
+        cancelAnimationFrame(scrollAnimRef.current.frame);
         scrollAnimRef.current = null;
       }
       v.scrollTop = Math.max(0, Math.min(maxScrollTop(), next));
@@ -333,23 +349,32 @@ function CommitView({
       const to = Math.max(0, Math.min(maxScrollTop(), target));
       const from = v.scrollTop;
       if (Math.abs(to - from) < 0.5) return;
-      if (scrollAnimRef.current !== null) cancelAnimationFrame(scrollAnimRef.current);
+      const active = scrollAnimRef.current;
+      // Character-by-character renders retarget the same place repeatedly.
+      // Let the current in-out animation finish instead of restarting it and
+      // producing a stutter at max speed.
+      if (active && Math.abs(active.to - to) <= 3) return;
+      if (active) cancelAnimationFrame(active.frame);
       const startedAt = performance.now();
-      scrollIgnoreUntilRef.current = startedAt + duration + 140;
+      scrollIgnoreUntilRef.current = startedAt + duration + 220;
+      const animation = { frame: 0, from, to, startedAt, duration };
       const tick = (now: number) => {
-        if (disposed) return;
+        if (scrollAnimRef.current !== animation) return;
         const progress = Math.min(1, (now - startedAt) / duration);
-        const eased = 1 - Math.pow(1 - progress, 3);
+        // Cubic ease-in-out: start from rest, accelerate gently, then decelerate
+        // smoothly into the destination without any overshoot or rebound.
+        const eased = progress < 0.5 ? 4 * progress ** 3 : 1 - (-2 * progress + 2) ** 3 / 2;
         v.scrollTop = from + (to - from) * eased;
-        scrollIgnoreUntilRef.current = Math.max(scrollIgnoreUntilRef.current, now + 80);
+        scrollIgnoreUntilRef.current = Math.max(scrollIgnoreUntilRef.current, now + 140);
         if (progress < 1) {
-          scrollAnimRef.current = requestAnimationFrame(tick);
+          animation.frame = requestAnimationFrame(tick);
         } else {
           v.scrollTop = to;
-          scrollAnimRef.current = null;
+          if (scrollAnimRef.current === animation) scrollAnimRef.current = null;
         }
       };
-      scrollAnimRef.current = requestAnimationFrame(tick);
+      animation.frame = requestAnimationFrame(tick);
+      scrollAnimRef.current = animation;
     };
     const keepVisible = (recenter: boolean) => {
       if (disposed) return;
@@ -396,7 +421,14 @@ function CommitView({
         const desiredTop = vr.top + Math.min(118, Math.max(topPad, viewportHeight * 0.36));
         target = v.scrollTop + (rr.top - desiredTop) / scale;
       }
-      animateScrollTo(target, recenter ? 280 : 150);
+      const distance = Math.abs(target - v.scrollTop);
+      // Deliberately generous timing gives an audience time to follow the move.
+      // New focus targets ease for ~0.8–1.15s; small same-line follow moves for
+      // ~0.5–0.85s. Both curves start and end at zero velocity.
+      const duration = recenter
+        ? Math.min(1150, Math.max(760, 620 + distance * 0.28))
+        : Math.min(850, Math.max(500, 360 + distance * 0.28));
+      animateScrollTo(target, duration);
     };
     const isNewTarget = prevFocusRef.current !== scrollTargetId;
     prevFocusRef.current = scrollTargetId;
@@ -415,7 +447,7 @@ function CommitView({
     const onScroll = () => {
       if (performance.now() < scrollIgnoreUntilRef.current) return;
       if (scrollAnimRef.current !== null) {
-        cancelAnimationFrame(scrollAnimRef.current);
+        cancelAnimationFrame(scrollAnimRef.current.frame);
         scrollAnimRef.current = null;
       }
       keepVisible(false);
@@ -428,10 +460,6 @@ function CommitView({
     return () => {
       disposed = true;
       cancelAnimationFrame(afterLayout);
-      if (scrollAnimRef.current !== null) {
-        cancelAnimationFrame(scrollAnimRef.current);
-        scrollAnimRef.current = null;
-      }
       observer?.disconnect();
       v.removeEventListener('scroll', onScroll);
       for (const timer of timers) window.clearTimeout(timer);

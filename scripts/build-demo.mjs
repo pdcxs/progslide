@@ -351,8 +351,8 @@ const project = {
   slides: [cover, terminal, commit1, commit2, commit3, canvas, outro],
   theme: 'progslide',
   appearance: 'dark',
-  defaults: { typingSpeed: 10, zoomScale: 1.2, deleteSpeed: 40, deleteMode: 'block' },
-  behaviorVersion: 2,
+  defaults: { typingSpeed: 10, zoomScale: 1.2, deleteSpeed: 20, deleteMode: 'block' },
+  behaviorVersion: 3,
 };
 
 fs.mkdirSync(path.dirname(demoFile), { recursive: true });

@@ -108,7 +108,7 @@ export function createEmptyProject(title = '未命名演示'): Project {
     theme: DEFAULT_THEME,
     appearance: DEFAULT_APPEARANCE,
     defaults: { ...DEFAULT_ANIMATION_DEFAULTS },
-    behaviorVersion: 2,
+    behaviorVersion: 3,
   };
 }
 

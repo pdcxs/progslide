@@ -544,9 +544,12 @@ export function buildCommitProgram(
   const deleteSpeed = Math.max(2, resolveDeleteSpeed(slide, defaults));
   const deleteCharMs = 1000 / deleteSpeed;
   // In whole-block mode the same "delete speed" controls the mark/remove
-  // transition duration (faster speed = snappier fade). 40 chars/sec is the
-  // old 170ms timing.
-  const blockDeleteMs = Math.max(70, Math.min(900, Math.round((170 * 40) / deleteSpeed)));
+  // transition duration (faster speed = snappier fade). At the default
+  // 20 chars/sec this keeps the established 170ms whole-block timing.
+  const blockDeleteMs = Math.max(
+    70,
+    Math.min(900, Math.round((170 * DEFAULT_ANIMATION_DEFAULTS.deleteSpeed) / deleteSpeed)),
+  );
   const lensOn = slide.focusLens !== false;
   const addWait = (kind: PauseMode) => {
     steps.push({
@@ -588,7 +591,7 @@ export function buildCommitProgram(
       // A file breakpoint already gated the completed previous file (its next
       // action is this switch), so do not stack two waits on the same state.
       if (!lastStepIsGate()) addTransitionGate('switch', '切换文件');
-      steps.push({ duration: 420, action: { type: 'start-file', index: fi }, label: `切换文件 · ${baseName(file.path)}` });
+      steps.push({ duration: 820, action: { type: 'start-file', index: fi }, label: `切换文件 · ${baseName(file.path)}` });
       steps.push({ duration: 0, action: { type: 'clear-file-switch' } });
     }
     const mode = resolveFileMode(slide, file);
@@ -596,7 +599,7 @@ export function buildCommitProgram(
     const newLines = splitLines(file.newContent);
     const eventKind = file.status === 'added' ? 'created' : file.status === 'deleted' ? 'deleting' : file.status === 'renamed' ? 'renaming' : null;
     if (eventKind) {
-      const eventDuration = eventKind === 'created' ? 640 : eventKind === 'deleting' ? 680 : 640;
+      const eventDuration = eventKind === 'created' ? 980 : eventKind === 'deleting' ? 1040 : 980;
       const eventLabel =
         eventKind === 'created' ? '新建文件' : eventKind === 'deleting' ? '删除文件' : '重命名文件';
       // The first animation of the slide is already covered by the page-start

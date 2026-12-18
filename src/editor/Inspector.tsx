@@ -294,7 +294,7 @@ function FontControls({
   return (
     <section className="panel-section fonts-panel" aria-label="项目字体设置">
       <div className="section-title-row">
-        <div className="section-title">字体</div>
+        <div className="section-title">项目字体 · 全局统一</div>
         <button
           type="button"
           className="fonts-reset-btn"
@@ -305,7 +305,7 @@ function FontControls({
         </button>
       </div>
       <p className="field-help">
-        应用到画布、放映和离线导出。填本机已安装的字体名即可（可写多个，用逗号分隔）；缺失时会自动回退到内置字体。编辑器工作台本身保持原字体。
+        这两项是项目级设置，对本项目的全部幻灯片统一生效（提交页、终端页、文本页及放映界面），不能按页单独覆盖。填本机已安装的字体名即可（可写多个，用逗号分隔）；缺失时会自动回退到内置字体。编辑器工作台本身保持原字体。
       </p>
       <Field label="界面与正文" hint="例如 Fira Sans、Inter 或「思源黑体」。留空使用内置 Manrope。">
         <input

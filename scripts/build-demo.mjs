@@ -212,6 +212,12 @@ function makeCommitSlide(detail, settings, index) {
     included: settings.include.includes(file.path),
     mode: 'inherit',
   }));
+  const contextFiles = (detail.contextFiles ?? []).map((file) => ({
+    path: file.path,
+    content: file.content ?? '',
+    language: languageFor(file.path),
+    ...(file.omitted ? { omitted: file.omitted } : {}),
+  }));
   return {
     id: `demo-slide-commit-${index}`,
     kind: 'commit',
@@ -231,12 +237,15 @@ function makeCommitSlide(detail, settings, index) {
       repoName: 'pulse',
     },
     files,
+    contextFiles,
     treeBefore: detail.treeBefore,
     treeAfter: detail.treeAfter,
     omitted: detail.omitted,
     typingMode: settings.typingMode,
     typingSpeed: null,
     zoomScale: null,
+    deleteSpeed: null,
+    deleteMode: null,
     pauseMode: settings.pauseMode,
     focusLens: true,
   };
@@ -342,7 +351,7 @@ const project = {
   slides: [cover, terminal, commit1, commit2, commit3, canvas, outro],
   theme: 'progslide',
   appearance: 'dark',
-  defaults: { typingSpeed: 10, zoomScale: 1.2 },
+  defaults: { typingSpeed: 10, zoomScale: 1.2, deleteSpeed: 40, deleteMode: 'block' },
   behaviorVersion: 2,
 };
 

@@ -492,7 +492,7 @@ export function DeckPlayer({ project, startIndex = 0, onExit, standalone = false
         </div>
       </footer>
 
-      {isWaiting && !overview && (
+      {isWaiting && !overview && !isFullscreen && (
         <div className="deck-waiting" role="status" aria-live="polite">
           <span className="deck-waiting-key">Space</span>
           <span className="deck-waiting-text">

@@ -133,6 +133,8 @@ const HERO_SLIDE: CommitSlide = {
   typingMode: 'auto',
   typingSpeed: null,
   zoomScale: null,
+  deleteSpeed: null,
+  deleteMode: null,
   pauseMode: 'function',
   focusLens: true,
 };

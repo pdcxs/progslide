@@ -26,12 +26,14 @@ export function CenterStage({
   slideIndex: number;
 }) {
   const [selectedFile, setSelectedFile] = useState(0);
+  const [selectedContextPath, setSelectedContextPath] = useState<string | null>(null);
   const [previewActive, setPreviewActive] = useState(false);
   const playback = useSlidePlayback(slide, { autoplay: false, defaults: project.defaults });
   const totalSlides = project.slides.length;
 
   useEffect(() => {
     setSelectedFile(0);
+    setSelectedContextPath(null);
     setPreviewActive(false);
   }, [slide.id]);
 
@@ -84,6 +86,7 @@ export function CenterStage({
   }, [previewActive]);
 
   const startPreview = () => {
+    setSelectedContextPath(null);
     setPreviewActive(true);
     playback.restart();
   };
@@ -107,7 +110,13 @@ export function CenterStage({
   const onSelectFile = (index: number) => {
     if (previewActive) playback.pause();
     setPreviewActive(false);
+    setSelectedContextPath(null);
     setSelectedFile(index);
+  };
+  const onSelectContextFile = (path: string) => {
+    if (previewActive) playback.pause();
+    setPreviewActive(false);
+    setSelectedContextPath(path);
   };
 
   const cycleSpeed = () => {
@@ -156,6 +165,8 @@ export function CenterStage({
             meta={{ index: slideIndex, total: totalSlides }}
             animateIn={previewActive}
             onSelectFile={onSelectFile}
+            selectedContextPath={selectedContextPath}
+            onSelectContextFile={onSelectContextFile}
             theme={project.theme}
             appearance={project.appearance}
             defaults={project.defaults}

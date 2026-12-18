@@ -8,6 +8,7 @@ const execFileAsync = promisify(execFile);
 const MAX_BUFFER = 64 * 1024 * 1024;
 const MAX_FILE_BYTES = 160 * 1024;
 const MAX_FILES_PER_COMMIT = 160;
+const MAX_CONTEXT_FILES = 160;
 const MAX_TREE_FILES = 20000;
 const MAX_HISTORY = 100;
 
@@ -321,12 +322,33 @@ export async function getCommitDetails(input, revision) {
     });
   }
 
+  // Every slide should be able to browse the whole repository snapshot, not
+  // just the changed files. Unchanged files are read from the commit tree; if
+  // there are very many, later ones still appear as file names with a reason.
+  const changedSnapshotPaths = new Set(files.map((file) => file.path));
+  const contextCandidates = treeAfter.paths.filter((filePath) => !changedSnapshotPaths.has(filePath));
+  const contextFiles = [];
+  for (let i = 0; i < contextCandidates.length; i++) {
+    const filePath = contextCandidates[i];
+    if (i >= MAX_CONTEXT_FILES) {
+      contextFiles.push({ path: filePath, content: '', omitted: '未改动的文件较多，仅显示文件名' });
+      continue;
+    }
+    const res = await readTextAt(root, fullHash, filePath);
+    contextFiles.push({
+      path: filePath,
+      content: res.omitted ? '' : res.content ?? '',
+      ...(res.omitted ? { omitted: res.omitted } : {}),
+    });
+  }
+
   return {
     hash: fullHash,
     repoName: name,
     commit,
     parent,
     files,
+    contextFiles,
     omitted,
     treeBefore: treeBefore.paths,
     treeAfter: treeAfter.paths,

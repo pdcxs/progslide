@@ -772,6 +772,20 @@
   color: var(--th-accent);
 }
 
+.code-line.ln-editing {
+  border-left-color: rgba(var(--th-accent-rgb), 0.62);
+  background: linear-gradient(
+    90deg,
+    rgba(var(--th-accent-rgb), 0.1),
+    rgba(var(--th-accent-rgb), 0.035) 64%,
+    transparent
+  );
+}
+
+.code-line.ln-editing .code-ln {
+  color: var(--th-accent);
+}
+
 .code-line.ln-removing {
   border-left-color: rgba(var(--th-delete-rgb), 0.86);
   background: linear-gradient(90deg, rgba(var(--th-delete-rgb), 0.17), rgba(var(--th-delete-rgb), 0.04) 64%, transparent);
@@ -2128,4 +2142,42 @@
     opacity: 1;
     transform: none;
   }
+}
+
+/* Every snapshot file is present in the tab strip; unchanged / excluded files
+   are readable context rather than animated changes. */
+.tab-status.st-unchanged {
+  background: rgba(var(--th-border-rgb), 0.12);
+  color: var(--th-text-faint);
+}
+
+.file-tab.tab-extra {
+  color: var(--th-text-muted);
+}
+
+.file-tab.tab-extra.tab-context {
+  opacity: 0.82;
+}
+
+.file-tab.tab-extra.tab-context:hover {
+  opacity: 1;
+  color: var(--th-text);
+}
+
+.file-tab.tab-extra.is-active {
+  color: var(--th-text);
+  opacity: 1;
+}
+
+.code-context-chip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  padding: 3px 7px;
+  border: 1px solid rgba(var(--th-border-rgb), 0.18);
+  border-radius: 999px;
+  color: var(--th-text-muted);
+  font: 500 8.5px/1 var(--font-mono);
+  letter-spacing: 0.03em;
+  white-space: nowrap;
 }

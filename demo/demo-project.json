@@ -98,6 +98,7 @@
           "mode": "inherit"
         }
       ],
+      "contextFiles": [],
       "treeBefore": [],
       "treeAfter": [
         ".gitignore",
@@ -109,6 +110,8 @@
       "typingMode": "auto",
       "typingSpeed": null,
       "zoomScale": null,
+      "deleteSpeed": null,
+      "deleteMode": null,
       "pauseMode": "file",
       "focusLens": true
     },
@@ -167,6 +170,23 @@
           "mode": "inherit"
         }
       ],
+      "contextFiles": [
+        {
+          "path": ".gitignore",
+          "content": "/target\n",
+          "language": "plaintext"
+        },
+        {
+          "path": "Cargo.toml",
+          "content": "[package]\nname = \"pulse\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n",
+          "language": "toml"
+        },
+        {
+          "path": "README.md",
+          "content": "# pulse\n\nA tiny token bucket, built one commit at a time.\n",
+          "language": "markdown"
+        }
+      ],
       "treeBefore": [
         ".gitignore",
         "Cargo.toml",
@@ -185,6 +205,8 @@
       "typingMode": "auto",
       "typingSpeed": null,
       "zoomScale": null,
+      "deleteSpeed": null,
+      "deleteMode": null,
       "pauseMode": "file",
       "focusLens": true
     },
@@ -232,6 +254,33 @@
           "mode": "inherit"
         }
       ],
+      "contextFiles": [
+        {
+          "path": ".gitignore",
+          "content": "/target\n",
+          "language": "plaintext"
+        },
+        {
+          "path": "Cargo.toml",
+          "content": "[package]\nname = \"pulse\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n",
+          "language": "toml"
+        },
+        {
+          "path": "README.md",
+          "content": "# pulse\n\nA tiny token bucket, built one commit at a time.\n",
+          "language": "markdown"
+        },
+        {
+          "path": "src/lib.rs",
+          "content": "pub mod bucket;\n",
+          "language": "rust"
+        },
+        {
+          "path": "src/main.rs",
+          "content": "use pulse::bucket::Bucket;\n\nfn main() {\n    let mut bucket = Bucket::new(10.0, 5.0);\n    println!(\"pulse ready: {} tokens available\", bucket.available());\n}\n",
+          "language": "rust"
+        }
+      ],
       "treeBefore": [
         ".gitignore",
         "Cargo.toml",
@@ -253,6 +302,8 @@
       "typingMode": "auto",
       "typingSpeed": null,
       "zoomScale": null,
+      "deleteSpeed": null,
+      "deleteMode": null,
       "pauseMode": "function",
       "focusLens": true
     },
@@ -278,7 +329,9 @@
   "appearance": "dark",
   "defaults": {
     "typingSpeed": 10,
-    "zoomScale": 1.2
+    "zoomScale": 1.2,
+    "deleteSpeed": 40,
+    "deleteMode": "block"
   },
   "behaviorVersion": 2
 }

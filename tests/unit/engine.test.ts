@@ -10,6 +10,7 @@ import {
   buildSlideProgram,
   buildTerminalProgram,
   getStaticSnapshot,
+  planLineMorph,
   resolveFileMode,
   resolveTypingSpeed,
   resolveZoomScale,
@@ -58,6 +59,8 @@ function commitSlide(overrides: Partial<CommitSlide> = {}): CommitSlide {
     typingMode: 'auto',
     typingSpeed: 120,
     zoomScale: null,
+    deleteSpeed: null,
+    deleteMode: null,
     pauseMode: 'hunk',
     focusLens: true,
     ...overrides,
@@ -85,6 +88,15 @@ function run(slide: Slide) {
     }
   }
   return { program, snapshot, chars };
+}
+
+function runWithDefaults(slide: Slide, defaults: AnimationDefaults) {
+  const program = buildSlideProgram(slide, defaults);
+  let snapshot = program.initial;
+  for (const step of program.steps) {
+    if (step.action) snapshot = applyProgramAction(slide, snapshot, step.action);
+  }
+  return { program, snapshot };
 }
 
 describe('line diff', () => {
@@ -352,11 +364,20 @@ describe('commit program', () => {
     const program = buildCommitProgram(typedSlide);
     expect(program.steps.some((s) => s.action?.type === 'instant-file')).toBe(false);
     const typeChars = program.steps.filter((s) => s.action?.type === 'type-char');
-    const changedTyped = computeFileDiff(changed.oldContent, changed.newContent)
-      .blocks.flatMap((b) => b.inserted)
-      .join('');
-    const expectedChars =
-      Array.from(changedTyped).length + Array.from(splitLines(added.newContent).join('')).length;
+    const changedBlocks = computeFileDiff(changed.oldContent, changed.newContent).blocks;
+    const expectedChangedChars = changedBlocks.reduce((total, block) => {
+      if (block.deleted.length > 0 && block.deleted.length === block.inserted.length) {
+        return (
+          total +
+          block.deleted.reduce(
+            (sum, oldLine, index) => sum + planLineMorph(oldLine, block.inserted[index]).newMiddle.length,
+            0,
+          )
+        );
+      }
+      return total + block.inserted.reduce((sum, line) => sum + Array.from(line).length, 0);
+    }, 0);
+    const expectedChars = expectedChangedChars + Array.from(splitLines(added.newContent).join('')).length;
     expect(typeChars.length).toBe(expectedChars);
     const { snapshot } = run(typedSlide);
     expect(normalized(snapshot)).toEqual(normalized(program.final));
@@ -421,7 +442,12 @@ describe('commit program', () => {
 
   it('resolves unified typing speed and zoom, with per-slide overrides', () => {
     expect(DEFAULT_ANIMATION_DEFAULTS.typingSpeed).toBe(10);
-    const defaults: AnimationDefaults = { typingSpeed: 200, zoomScale: 1.35 };
+    const defaults: AnimationDefaults = {
+      typingSpeed: 200,
+      zoomScale: 1.35,
+      deleteSpeed: 40,
+      deleteMode: 'block',
+    };
     const following = { ...slide, typingSpeed: null, zoomScale: null };
     expect(resolveTypingSpeed(following, defaults)).toBe(200);
     expect(resolveZoomScale(following, defaults)).toBe(1.35);
@@ -434,9 +460,106 @@ describe('commit program', () => {
     expect(overriddenChar?.duration).toBeCloseTo(10);
     expect(overridden.totalMs).toBeGreaterThan(followingProgram.totalMs);
     expect(resolveZoomScale({ ...following, zoomScale: 1.1 }, defaults)).toBe(1.1);
-    expect(resolveTypingSpeed({ typingSpeed: null }, { typingSpeed: 33, zoomScale: 1.2 })).toBe(33);
+    expect(
+      resolveTypingSpeed(
+        { typingSpeed: null },
+        { typingSpeed: 33, zoomScale: 1.2, deleteSpeed: 40, deleteMode: 'block' },
+      ),
+    ).toBe(33);
     const freshSlide = buildCommitProgram({ ...slide, typingSpeed: null });
     expect(freshSlide.steps.find((s) => s.action?.type === 'type-char')?.duration).toBeCloseTo(100);
+  });
+
+  it('edits a replaced line in place, inserting only the missing character for word → world', () => {
+    expect(planLineMorph('word', 'world')).toEqual({ prefix: 3, oldMiddle: [], newMiddle: ['l'] });
+    expect(planLineMorph('abcdef', 'abXYef')).toEqual({ prefix: 2, oldMiddle: ['c', 'd'], newMiddle: ['X', 'Y'] });
+    // The unchanged "bye" suffix is preserved and "good" is inserted before it.
+    expect(planLineMorph('return "bye";', 'return "goodbye";')).toEqual({
+      prefix: 8,
+      oldMiddle: [],
+      newMiddle: ['g', 'o', 'o', 'd'],
+    });
+
+    const rename = commitSlide({
+      files: [
+        file({
+          path: 'src/word.txt',
+          oldContent: 'word\n',
+          newContent: 'world\n',
+          language: 'plaintext',
+        }),
+      ],
+      treeBefore: ['src/word.txt'],
+      treeAfter: ['src/word.txt'],
+      typingSpeed: 20,
+      deleteMode: 'block',
+      pauseMode: 'hunk',
+    });
+    const program = buildCommitProgram(rename);
+    const actions = program.steps.flatMap((s) => (s.action ? [s.action] : []));
+    expect(actions.some((a) => a.type === 'mark-remove' || a.type === 'remove-lines' || a.type === 'insert-line')).toBe(false);
+    const typedSteps = program.steps.filter((s) => s.action?.type === 'type-char');
+    expect(typedSteps).toHaveLength(1);
+    expect(typedSteps[0].action).toMatchObject({ type: 'type-char', lineId: 'o0', char: 'l', at: 3 });
+    expect(typedSteps[0].duration).toBeCloseTo(50);
+    expect(actions.filter((a) => a.type === 'delete-char')).toHaveLength(0);
+    expect(actions.some((a) => a.type === 'begin-line-edit' && a.lineId === 'o0')).toBe(true);
+    expect(actions.some((a) => a.type === 'finish-line-edit' && a.fromId === 'o0' && a.toId === 'n0')).toBe(true);
+
+    let snap = program.initial as CommitSnapshot;
+    const texts: string[] = [];
+    for (const step of program.steps) {
+      if (!step.action) continue;
+      snap = applyProgramAction(rename, snap, step.action) as CommitSnapshot;
+      if (snap.lines[0]) texts.push(snap.lines[0].text);
+    }
+    expect(texts[0]).toBe('word');
+    expect(texts).toContain('world');
+    expect(texts.every((text) => text === 'word' || text === 'world')).toBe(true);
+    expect(snap.lines[0]).toMatchObject({ id: 'n0', text: 'world', kind: 'inserted' });
+    expect(normalized(snap)).toEqual(normalized(program.final));
+  });
+
+  it('offers adjustable deletion speed and block vs character-by-character deletion', () => {
+    const removal = file({
+      path: 'src/remove.ts',
+      oldContent: 'keep one\nremove me\nkeep two\n',
+      newContent: 'keep one\nkeep two\n',
+      language: 'typescript',
+    });
+    const variant = commitSlide({
+      files: [removal],
+      treeBefore: ['src/remove.ts'],
+      treeAfter: ['src/remove.ts'],
+      pauseMode: 'file',
+    });
+    const removing = { ...DEFAULT_ANIMATION_DEFAULTS, deleteMode: 'typing' as const, deleteSpeed: 20 };
+    const typedDelete = buildCommitProgram(variant, removing);
+    const typedActions = typedDelete.steps.flatMap((s) => (s.action ? [s.action] : []));
+    const deletedSteps = typedDelete.steps.filter((s) => s.action?.type === 'delete-char');
+    expect(deletedSteps).toHaveLength(Array.from('remove me').length);
+    expect(deletedSteps.every((s) => s.action?.type === 'delete-char' && s.action.lineId === 'o1')).toBe(true);
+    expect(deletedSteps.every((s) => Math.abs(s.duration - 50) < 0.01)).toBe(true);
+    expect(typedActions.some((a) => a.type === 'mark-remove')).toBe(true);
+    const removeLineAfterChars = typedDelete.steps.findIndex((s) => s.action?.type === 'remove-lines');
+    const lastCharDelete = typedDelete.steps.map((s) => s.action?.type).lastIndexOf('delete-char');
+    expect(lastCharDelete).toBeGreaterThan(-1);
+    expect(removeLineAfterChars).toBeGreaterThan(lastCharDelete);
+    expect(normalized(runWithDefaults(variant, removing).snapshot)).toEqual(normalized(typedDelete.final));
+
+    const blockDelete = buildCommitProgram(variant);
+    const blockActions = blockDelete.steps.flatMap((s) => (s.action ? [s.action] : []));
+    expect(blockActions.some((a) => a.type === 'delete-char')).toBe(false);
+    expect(blockActions.filter((a) => a.type === 'mark-remove' || a.type === 'remove-lines')).toHaveLength(2);
+    expect(blockDelete.steps.find((s) => s.action?.type === 'mark-remove')?.duration).toBe(170);
+    expect(blockDelete.steps.find((s) => s.action?.type === 'remove-lines')?.duration).toBe(170);
+
+    // A per-slide override wins over the project defaults.
+    const chosen = { ...variant, deleteMode: 'typing' as const, deleteSpeed: 25 };
+    const chosenProgram = buildCommitProgram(chosen);
+    const chosenChars = chosenProgram.steps.filter((s) => s.action?.type === 'delete-char');
+    expect(chosenChars.length).toBeGreaterThan(0);
+    expect(chosenChars.every((s) => Math.abs(s.duration - 40) < 0.01)).toBe(true);
   });
 
   it('zooms only the active hunk, and shrinks it before focusing the next hunk', () => {
@@ -665,7 +788,12 @@ describe('commit program', () => {
     } as unknown as Project;
     const migrated = normalizeProject(oldProject);
     expect(migrated.behaviorVersion).toBe(2);
-    expect(migrated.defaults).toEqual({ typingSpeed: 10, zoomScale: 1.2 });
+    expect(migrated.defaults).toEqual({
+      typingSpeed: 10,
+      zoomScale: 1.2,
+      deleteSpeed: 40,
+      deleteMode: 'block',
+    });
     expect(migrated.slides[0].startOnSpace).toBe(true);
     expect(migrated.slides[0].kind === 'commit' && migrated.slides[0].typingSpeed).toBe(64);
 

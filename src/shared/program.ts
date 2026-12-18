@@ -2,6 +2,7 @@ import {
   type CommitFile,
   type CommitSlide,
   type AnimationDefaults,
+  type DeleteMode,
   type PauseMode,
   type Slide,
   type TerminalSlide,
@@ -15,7 +16,7 @@ import { parseGeneratedPaths } from './tree';
 export interface DisplayLine {
   id: string;
   text: string;
-  kind: 'normal' | 'inserted' | 'removing';
+  kind: 'normal' | 'inserted' | 'removing' | 'editing';
 }
 
 export type CommitFilePhase = 'pending' | 'editing' | 'done';
@@ -82,7 +83,10 @@ export type CommitAction =
   | { type: 'mark-remove'; index: number; count: number }
   | { type: 'remove-lines'; index: number; count: number }
   | { type: 'insert-line'; index: number; lineId: string }
-  | { type: 'type-char'; lineId: string; char: string }
+  | { type: 'type-char'; lineId: string; char: string; at?: number }
+  | { type: 'delete-char'; lineId: string; at?: number }
+  | { type: 'begin-line-edit'; lineId: string }
+  | { type: 'finish-line-edit'; fromId: string; toId: string; kind: 'inserted' }
   | { type: 'complete-file'; index: number }
   | { type: 'file-event'; index: number; kind: FileEventKind }
   | { type: 'clear-file-event' }
@@ -154,6 +158,28 @@ export function resolveZoomScale(
   return typeof slide.zoomScale === 'number' && Number.isFinite(slide.zoomScale)
     ? slide.zoomScale
     : defaults.zoomScale;
+}
+
+/** Effective deletion speed: per-slide override, or the project-wide unified value. */
+export function resolveDeleteSpeed(
+  slide: Pick<CommitSlide, 'deleteSpeed'>,
+  defaults: AnimationDefaults = DEFAULT_ANIMATION_DEFAULTS,
+): number {
+  return typeof slide.deleteSpeed === 'number' && Number.isFinite(slide.deleteSpeed)
+    ? slide.deleteSpeed
+    : defaults.deleteSpeed ?? DEFAULT_ANIMATION_DEFAULTS.deleteSpeed;
+}
+
+/** Effective deletion style: per-slide override, or the project-wide unified value. */
+export function resolveDeleteMode(
+  slide: Pick<CommitSlide, 'deleteMode'>,
+  defaults: AnimationDefaults = DEFAULT_ANIMATION_DEFAULTS,
+): DeleteMode {
+  return slide.deleteMode === 'typing' || slide.deleteMode === 'block'
+    ? slide.deleteMode
+    : defaults.deleteMode === 'typing'
+      ? 'typing'
+      : 'block';
 }
 
 export function oldDisplayLines(file: CommitFile): DisplayLine[] {
@@ -268,9 +294,46 @@ function applyCommitAction(slide: CommitSlide, state: CommitSnapshot, action: Co
     case 'type-char': {
       const lines = state.lines.slice();
       const at = lines.findIndex((l) => l.id === action.lineId);
-      if (at >= 0) lines[at] = { ...lines[at], text: lines[at].text + action.char };
+      if (at >= 0) {
+        if (action.at === undefined) {
+          lines[at] = { ...lines[at], text: lines[at].text + action.char };
+        } else {
+          const chars = Array.from(lines[at].text);
+          chars.splice(Math.max(0, Math.min(chars.length, action.at)), 0, action.char);
+          lines[at] = { ...lines[at], text: chars.join('') };
+        }
+      }
       return { ...state, lines, cursorLineId: action.lineId, focusLineId: action.lineId };
     }
+    case 'delete-char': {
+      const lines = state.lines.slice();
+      const at = lines.findIndex((l) => l.id === action.lineId);
+      if (at >= 0) {
+        const chars = Array.from(lines[at].text);
+        const index = action.at === undefined ? chars.length - 1 : action.at;
+        if (index >= 0 && index < chars.length) {
+          chars.splice(index, 1);
+          lines[at] = { ...lines[at], text: chars.join('') };
+        }
+      }
+      return { ...state, lines, cursorLineId: action.lineId, focusLineId: action.lineId };
+    }
+    case 'begin-line-edit':
+      return {
+        ...state,
+        lines: state.lines.map((line) => (line.id === action.lineId ? { ...line, kind: 'editing' } : line)),
+        cursorLineId: action.lineId,
+        focusLineId: action.lineId,
+      };
+    case 'finish-line-edit':
+      return {
+        ...state,
+        lines: state.lines.map((line) =>
+          line.id === action.fromId ? { ...line, id: action.toId, kind: action.kind } : line,
+        ),
+        cursorLineId: action.toId,
+        focusLineId: action.toId,
+      };
     case 'complete-file': {
       const file = files[action.index];
       if (!file) return state;
@@ -386,6 +449,35 @@ export function functionPauseLines(diff: FileDiff, newLines: string[], language:
   return out;
 }
 
+/**
+ * Character-level edit for a replaced line: keep the shared prefix/suffix and
+ * only remove/insert the differing middle. "word" -> "world" therefore inserts
+ * one `l` after `wor` instead of rewriting the whole line.
+ */
+export function planLineMorph(oldText: string, newText: string): {
+  prefix: number;
+  oldMiddle: string[];
+  newMiddle: string[];
+} {
+  const before = Array.from(oldText);
+  const after = Array.from(newText);
+  let prefix = 0;
+  while (prefix < before.length && prefix < after.length && before[prefix] === after[prefix]) prefix++;
+  let suffix = 0;
+  while (
+    suffix < before.length - prefix &&
+    suffix < after.length - prefix &&
+    before[before.length - 1 - suffix] === after[after.length - 1 - suffix]
+  ) {
+    suffix++;
+  }
+  return {
+    prefix,
+    oldMiddle: before.slice(prefix, before.length - suffix),
+    newMiddle: after.slice(prefix, after.length - suffix),
+  };
+}
+
 export function buildCommitProgram(
   slide: CommitSlide,
   defaults: AnimationDefaults = DEFAULT_ANIMATION_DEFAULTS,
@@ -394,6 +486,13 @@ export function buildCommitProgram(
   const steps: ProgramStep[] = [];
   const initial = initialCommitSnapshot(slide);
   const charMs = 1000 / Math.max(2, resolveTypingSpeed(slide, defaults));
+  const deleteMode = resolveDeleteMode(slide, defaults);
+  const deleteSpeed = Math.max(2, resolveDeleteSpeed(slide, defaults));
+  const deleteCharMs = 1000 / deleteSpeed;
+  // In whole-block mode the same "delete speed" controls the mark/remove
+  // transition duration (faster speed = snappier fade). 40 chars/sec is the
+  // old 170ms timing.
+  const blockDeleteMs = Math.max(70, Math.min(900, Math.round((170 * 40) / deleteSpeed)));
   const lensOn = slide.focusLens !== false;
   const addWait = (kind: PauseMode) => {
     steps.push({
@@ -495,37 +594,101 @@ export function buildCommitProgram(
           steps.push({ duration: 340, label: `放大 Hunk ${hunk.index + 1}/${diff.hunks.length}` });
         }
         const at = block.oldStart + shift;
-        if (block.deleted.length > 0) {
-          steps.push({
-            duration: 170,
-            action: { type: 'mark-remove', index: at, count: block.deleted.length },
-            label: '标记待删除的代码',
-          });
-          steps.push({
-            duration: 170,
-            action: { type: 'remove-lines', index: at, count: block.deleted.length },
-            label: '删除旧代码',
-          });
-          shift -= block.deleted.length;
-        }
-
-        for (let li = 0; li < block.inserted.length; li++) {
-          const newLineIndex = block.newStart + li;
-          const lineId = `n${newLineIndex}`;
-          steps.push({
-            duration: 0,
-            action: { type: 'insert-line', index: at + li, lineId },
-            label: '新的一行',
-          });
-          const chars = Array.from(block.inserted[li]);
-          for (const char of chars) {
-            steps.push({ duration: charMs, action: { type: 'type-char', lineId, char } });
+        const smartEdit = block.deleted.length > 0 && block.deleted.length === block.inserted.length;
+        if (smartEdit) {
+          // Equal-sized replacements are edited in place: keep the shared
+          // prefix/suffix and animate only the middle differences. Example:
+          // "word" -> "world" is just one inserted `l` after `wor`.
+          for (let li = 0; li < block.deleted.length; li++) {
+            const newLineIndex = block.newStart + li;
+            const oldLineId = `o${block.oldStart + li}`;
+            const newLineId = `n${newLineIndex}`;
+            const plan = planLineMorph(block.deleted[li], block.inserted[li]);
+            steps.push({
+              duration: 0,
+              action: { type: 'begin-line-edit', lineId: oldLineId },
+              label: '比较新旧行，原地修改',
+            });
+            for (let k = plan.oldMiddle.length - 1; k >= 0; k--) {
+              steps.push({
+                duration: deleteCharMs,
+                action: { type: 'delete-char', lineId: oldLineId, at: plan.prefix + k },
+                label: '只删除不同的字符',
+              });
+            }
+            for (let j = 0; j < plan.newMiddle.length; j++) {
+              steps.push({
+                duration: charMs,
+                action: { type: 'type-char', lineId: oldLineId, char: plan.newMiddle[j], at: plan.prefix + j },
+                label: '只插入缺少的字符',
+              });
+            }
+            steps.push({
+              duration: 0,
+              action: { type: 'finish-line-edit', fromId: oldLineId, toId: newLineId, kind: 'inserted' },
+              label: '这一行更新完成',
+            });
+            if (slide.pauseMode === 'line') addWait('line');
+            else if (slide.pauseMode === 'function' && fnPause.has(newLineIndex)) addWait('function');
           }
-          if (chars.length === 0) steps.push({ duration: 55, label: '空行' });
-          if (slide.pauseMode === 'line') addWait('line');
-          else if (slide.pauseMode === 'function' && fnPause.has(newLineIndex)) addWait('function');
+        } else {
+          if (block.deleted.length > 0) {
+            if (deleteMode === 'typing') {
+              steps.push({
+                duration: 0,
+                action: { type: 'mark-remove', index: at, count: block.deleted.length },
+                label: '标记待逐字删除的代码',
+              });
+              for (let li = block.deleted.length - 1; li >= 0; li--) {
+                const lineId = `o${block.oldStart + li}`;
+                const chars = Array.from(block.deleted[li]);
+                if (chars.length === 0) steps.push({ duration: 55, label: '空行' });
+                for (let k = chars.length - 1; k >= 0; k--) {
+                  steps.push({
+                    duration: deleteCharMs,
+                    action: { type: 'delete-char', lineId, at: k },
+                    label: '逐字删除旧代码',
+                  });
+                }
+              }
+              steps.push({
+                duration: 70,
+                action: { type: 'remove-lines', index: at, count: block.deleted.length },
+                label: '移除已经删空的旧行',
+              });
+            } else {
+              steps.push({
+                duration: blockDeleteMs,
+                action: { type: 'mark-remove', index: at, count: block.deleted.length },
+                label: '标记待删除的代码',
+              });
+              steps.push({
+                duration: blockDeleteMs,
+                action: { type: 'remove-lines', index: at, count: block.deleted.length },
+                label: '删除旧代码',
+              });
+            }
+            shift -= block.deleted.length;
+          }
+
+          for (let li = 0; li < block.inserted.length; li++) {
+            const newLineIndex = block.newStart + li;
+            const lineId = `n${newLineIndex}`;
+            steps.push({
+              duration: 0,
+              action: { type: 'insert-line', index: at + li, lineId },
+              label: '新的一行',
+            });
+            const chars = Array.from(block.inserted[li]);
+            for (const char of chars) {
+              steps.push({ duration: charMs, action: { type: 'type-char', lineId, char } });
+            }
+            if (chars.length === 0) steps.push({ duration: 55, label: '空行' });
+            if (slide.pauseMode === 'line') addWait('line');
+            else if (slide.pauseMode === 'function' && fnPause.has(newLineIndex)) addWait('function');
+          }
+          shift += block.inserted.length;
         }
-        shift += block.inserted.length;
 
         const isLastInHunk = hunkLastBlock.get(block.hunkIndex) === block.index;
         if (isLastInHunk && slide.pauseMode === 'hunk') {

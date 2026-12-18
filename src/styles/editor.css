@@ -4034,6 +4034,19 @@
   font-size: 11px;
 }
 
+.animation-settings-field > .ui-field-label {
+  display: block;
+  margin-bottom: 7px;
+}
+
+.animation-settings-field .segmented {
+  width: 100%;
+}
+
+.override-range .segmented {
+  width: 100%;
+}
+
 .animation-settings-field p {
   margin: 6px 0 0;
   color: #6f8882;

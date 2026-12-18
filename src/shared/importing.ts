@@ -1,4 +1,4 @@
-import type { CommitFile, CommitPayload, CommitSlide, Project, RepoInspect, Slide } from './types';
+import type { CommitFile, CommitPayload, CommitSlide, ContextFile, Project, RepoInspect, Slide } from './types';
 import { DEFAULT_ANIMATION_DEFAULTS } from './types';
 import { uid } from './defaults';
 import { detectLanguage } from './languages';
@@ -74,6 +74,7 @@ export function commitPayloadToSlide(payload: CommitPayload): CommitSlide {
       repoName: payload.repoName,
     },
     files,
+    contextFiles: contextFilesFromPayload(payload.contextFiles),
     treeBefore: payload.treeBefore,
     treeAfter: payload.treeAfter,
     treeTruncated: payload.treeTruncated || undefined,
@@ -81,9 +82,21 @@ export function commitPayloadToSlide(payload: CommitPayload): CommitSlide {
     typingMode: 'auto',
     typingSpeed: null,
     zoomScale: null,
+    deleteSpeed: null,
+    deleteMode: null,
     pauseMode: 'hunk',
     focusLens: true,
   };
+}
+
+/** Map the extra unchanged files from a Git payload into displayable slide context files. */
+export function contextFilesFromPayload(payload: CommitPayload['contextFiles']): ContextFile[] {
+  return (payload ?? []).map((file) => ({
+    path: file.path,
+    content: file.content ?? '',
+    language: detectLanguage(file.path, file.content ?? ''),
+    ...(file.omitted ? { omitted: file.omitted } : {}),
+  }));
 }
 
 export function makeProjectFromRepo(info: RepoInspect, slides: CommitSlide[]): Project {
@@ -133,6 +146,14 @@ export function normalizeProject(project: Project): Project {
             : DEFAULT_ANIMATION_DEFAULTS.typingSpeed,
       zoomScale:
         typeof project.defaults?.zoomScale === 'number' ? project.defaults.zoomScale : DEFAULT_ANIMATION_DEFAULTS.zoomScale,
+      deleteSpeed:
+        typeof project.defaults?.deleteSpeed === 'number'
+          ? project.defaults.deleteSpeed
+          : DEFAULT_ANIMATION_DEFAULTS.deleteSpeed,
+      deleteMode:
+        project.defaults?.deleteMode === 'typing' || project.defaults?.deleteMode === 'block'
+          ? project.defaults.deleteMode
+          : DEFAULT_ANIMATION_DEFAULTS.deleteMode,
     },
     behaviorVersion: 2,
   };

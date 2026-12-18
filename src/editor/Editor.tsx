@@ -22,10 +22,11 @@ import {
   Type,
   X,
 } from 'lucide-react';
-import type { AnimationDefaults, Project, Slide, SlideKind, CommitSlide } from '../shared/types';
+import type { AnimationDefaults, DeleteMode, Project, Slide, SlideKind, CommitSlide } from '../shared/types';
+import { DELETE_MODE_LABEL } from '../shared/types';
 import type { Appearance, ThemeFamilyId } from '../shared/themes';
 import { createNewSlide, uid } from '../shared/defaults';
-import { normalizeProject } from '../shared/importing';
+import { contextFilesFromPayload, normalizeProject } from '../shared/importing';
 import { api, errorMessage } from '../lib/api';
 import { downloadStandaloneHtml } from '../lib/exporter';
 import { DeckPlayer } from '../player/DeckPlayer';
@@ -34,7 +35,7 @@ import { Storyboard } from './Storyboard';
 import { CenterStage } from './CenterStage';
 import { Inspector } from './Inspector';
 import { ImportDialog, type ImportResult } from './ImportDialog';
-import { RangeControl } from './controls';
+import { RangeControl, Segmented } from './controls';
 
 type SaveStatus = 'saved' | 'dirty' | 'saving' | 'error';
 
@@ -163,7 +164,27 @@ export function Editor({
     setLoading(true);
     setLoadError('');
     try {
-      const p = normalizeProject(await api.getProject(projectId));
+      let p = normalizeProject(await api.getProject(projectId));
+      // Projects saved before "show every file" existed only stored the changed
+      // files. When the original repository is still available, hydrate the
+      // unchanged snapshot files for those slides without touching the repo.
+      const repoPath = p.source.repoPath;
+      if (repoPath && p.slides.some((s) => s.kind === 'commit' && !s.contextFiles)) {
+        let hydrated = false;
+        const slides = await Promise.all(
+          p.slides.map(async (slide) => {
+            if (slide.kind !== 'commit' || slide.contextFiles) return slide;
+            try {
+              const detail = await api.getCommit(repoPath, slide.commit.hash);
+              hydrated = true;
+              return { ...slide, contextFiles: contextFilesFromPayload(detail.contextFiles) };
+            } catch {
+              return slide;
+            }
+          }),
+        );
+        if (hydrated) p = { ...p, slides };
+      }
       latestRef.current = p;
       revRef.current = 0;
       savedRevRef.current = 0;
@@ -789,6 +810,32 @@ export function Editor({
                   ariaLabel="设置弹窗的统一放大比例"
                 />
                 <p>只放大当前 Hunk 内的代码；其他 Hunk 和其余代码保持正常字号。</p>
+              </div>
+              <div className="animation-settings-field">
+                <RangeControl
+                  label="统一删除速度"
+                  value={project.defaults.deleteSpeed}
+                  min={10}
+                  max={160}
+                  step={1}
+                  onChange={(value) => updateDefaults({ deleteSpeed: value })}
+                  display={`${project.defaults.deleteSpeed} 字符/秒`}
+                  ariaLabel="设置弹窗的统一删除速度"
+                />
+                <p>逐字删除时每个字符的退格速度；整块删除时控制标记和移除的动画快慢。</p>
+              </div>
+              <div className="animation-settings-field">
+                <span className="ui-field-label">统一删除方式</span>
+                <Segmented<DeleteMode>
+                  value={project.defaults.deleteMode}
+                  onChange={(value) => updateDefaults({ deleteMode: value })}
+                  ariaLabel="设置弹窗的统一删除方式"
+                  options={[
+                    { value: 'block', label: DELETE_MODE_LABEL.block, title: '先标记旧行，再整块移除' },
+                    { value: 'typing', label: DELETE_MODE_LABEL.typing, title: '从行尾逐字符退格再移除' },
+                  ]}
+                />
+                <p>整块删除保持原来的红色标记 + 移除效果；逐字删除会从行尾开始逐个退格。等行数的替换行会先做字符级比较，只改动差异字符。</p>
               </div>
             </div>
             <div className="animation-settings-per-slide-note">

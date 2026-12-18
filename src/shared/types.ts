@@ -4,16 +4,25 @@ export type SlideKind = 'commit' | 'terminal' | 'text' | 'canvas';
 
 export type EntranceAnimation = 'none' | 'fade' | 'slide-up' | 'zoom';
 
+/** How removed lines are animated. `typing` backspaces characters one at a time. */
+export type DeleteMode = 'block' | 'typing';
+
 export interface AnimationDefaults {
   /** Default characters-per-second for slides that follow the global value. */
   typingSpeed: number;
   /** Multiplier for the currently focused hunk's code size (1.2 = 120%). */
   zoomScale: number;
+  /** Default characters-per-second for char-by-char deletion (and block deletion timing). */
+  deleteSpeed: number;
+  /** Default deletion style: remove whole lines, or backspace their characters. */
+  deleteMode: DeleteMode;
 }
 
 export const DEFAULT_ANIMATION_DEFAULTS: AnimationDefaults = {
   typingSpeed: 10,
   zoomScale: 1.2,
+  deleteSpeed: 40,
+  deleteMode: 'block',
 };
 
 export interface SlideBase {
@@ -60,6 +69,15 @@ export interface CommitMeta {
   repoName: string;
 }
 
+/** An unchanged repository file shown alongside the changed files of a slide. */
+export interface ContextFile {
+  path: string;
+  content: string;
+  language: string;
+  /** Set when the file exists but its content could not be embedded (binary, too large, ...). */
+  omitted?: string;
+}
+
 export interface OmittedFile {
   path: string;
   reason: string;
@@ -71,6 +89,8 @@ export interface CommitSlide extends SlideBase {
   caption: string;
   commit: CommitMeta;
   files: CommitFile[];
+  /** All other files present at this commit, viewable but not animated. */
+  contextFiles?: ContextFile[];
   treeBefore: string[];
   treeAfter: string[];
   treeTruncated?: boolean;
@@ -80,6 +100,10 @@ export interface CommitSlide extends SlideBase {
   typingSpeed: number | null;
   /** Current-hunk zoom multiplier; null/undefined means "follow the project default". */
   zoomScale: number | null;
+  /** Deletion speed override; null/undefined means "follow the project default". */
+  deleteSpeed: number | null;
+  /** Deletion style override; null/undefined means "follow the project default". */
+  deleteMode: DeleteMode | null;
   pauseMode: PauseMode;
   /** Highlight, scroll and enlarge the currently changing code region. */
   focusLens: boolean;
@@ -180,12 +204,19 @@ export interface GitFilePayload {
   newContent: string;
 }
 
+export interface GitContextFilePayload {
+  path: string;
+  content?: string;
+  omitted?: string;
+}
+
 export interface CommitPayload {
   hash: string;
   repoName: string;
   commit: GitCommitSummary;
   parent: string | null;
   files: GitFilePayload[];
+  contextFiles?: GitContextFilePayload[];
   omitted: OmittedFile[];
   treeBefore: string[];
   treeAfter: string[];
@@ -205,6 +236,11 @@ export const PAUSE_MODE_LABEL: Record<PauseMode, string> = {
   function: '按函数',
   file: '按文件',
   hunk: '按 Hunk',
+};
+
+export const DELETE_MODE_LABEL: Record<DeleteMode, string> = {
+  block: '整块删除',
+  typing: '逐字删除',
 };
 
 export const ENTRANCE_LABEL: Record<EntranceAnimation, string> = {

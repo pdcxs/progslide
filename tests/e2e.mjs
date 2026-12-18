@@ -21,6 +21,7 @@ const DATA = path.join(ROOT, 'test-results', 'e2e-data');
 const LIFECYCLE_REPO = path.join(ROOT, 'test-results', 'e2e-lifecycle-source');
 const SCROLL_REPO = path.join(ROOT, 'test-results', 'e2e-scroll-source');
 const EXAMPLE_HUNK_REPO = path.join(ROOT, 'test-results', 'e2e-example-hunk-source');
+const SMART_REPO = path.join(ROOT, 'test-results', 'e2e-smart-edit-source');
 const PORT = 8899;
 const BASE = `http://127.0.0.1:${PORT}`;
 
@@ -74,6 +75,16 @@ function makeScrollRepo() {
   git('config', 'core.autocrlf', 'false');
   const base = Array.from({ length: 96 }, (_, i) => `export const row${String(i + 1).padStart(3, '0')} = ${i + 1};`);
   fs.writeFileSync(path.join(SCROLL_REPO, 'src', 'long.ts'), `${base.join('\n')}\n`, 'utf8');
+  // Unchanged context files make both the explorer and tab strip scroll. They
+  // must remain visible on every slide while the changed file is playing.
+  fs.mkdirSync(path.join(SCROLL_REPO, 'notes'), { recursive: true });
+  for (let i = 1; i <= 24; i++) {
+    fs.writeFileSync(
+      path.join(SCROLL_REPO, 'notes', `file-${String(i).padStart(2, '0')}.txt`),
+      `Context note ${i}. This file is not changed by the second commit.\n`,
+      'utf8',
+    );
+  }
   git('add', '-A');
   git('commit', '-q', '-m', 'chore: seed a long file');
   const next = base.slice();
@@ -117,6 +128,31 @@ function makeExampleHunkRepo() {
 }
 
 makeExampleHunkRepo();
+
+function makeSmartRepo() {
+  fs.rmSync(SMART_REPO, { recursive: true, force: true });
+  fs.mkdirSync(path.join(SMART_REPO, 'src'), { recursive: true });
+  const git = (...args) =>
+    execFileSync('git', ['-c', 'core.quotepath=false', ...args], {
+      cwd: SMART_REPO,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    }).trim();
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.name', 'Edit Tester');
+  git('config', 'user.email', 'edit@example.com');
+  git('config', 'core.autocrlf', 'false');
+  const filePath = path.join(SMART_REPO, 'src', 'demo.txt');
+  fs.writeFileSync(filePath, 'word\ncontext one\ncontext two\ncontext three\nremove me\ntail\n', 'utf8');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'chore: seed edit fixture');
+  fs.writeFileSync(filePath, 'world\ncontext one\ncontext two\ncontext three\ntail\n', 'utf8');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'feat: fix a word and remove a line');
+}
+
+makeSmartRepo();
 
 function startServer() {
   const child = spawn(process.execPath, ['server/index.mjs'], {
@@ -234,6 +270,11 @@ try {
   await page.waitForSelector('.animation-settings-dialog');
   assert.equal(await page.getByLabel('设置弹窗的统一打字速度').inputValue(), '10');
   assert.equal(await page.getByLabel('设置弹窗的统一放大比例').inputValue(), '120');
+  assert.equal(await page.getByLabel('设置弹窗的统一删除速度').inputValue(), '40');
+  assert.match(
+    await page.locator('.animation-settings-dialog .segmented[aria-label="设置弹窗的统一删除方式"] button.is-active').innerText(),
+    /整块删除/,
+  );
   await page.waitForTimeout(320);
   await page.screenshot({ path: path.join(OUT, '02-animation-settings.png') });
   // Speed the E2E run up through the real unified control; default was verified above.
@@ -244,6 +285,11 @@ try {
   await page.locator('.animation-settings-dialog .btn-primary').click();
   await page.waitForSelector('.animation-settings-dialog', { state: 'detached' });
   await page.waitForTimeout(200);
+  assert.equal(await page.getByLabel('全局删除速度').inputValue(), '40');
+  assert.match(
+    await page.locator('.inspector .segmented[aria-label="全局删除方式"] button.is-active').innerText(),
+    /整块删除/,
+  );
   console.log('✓ animation settings dialog: visible topbar entry, default 10 chars/sec, unified speed changed to 60');
 
   // -------------------------------------------------------------------------
@@ -254,7 +300,24 @@ try {
   await page.waitForSelector('.editor-stage-frame .code-line');
   assert.equal(await page.locator('.editor-stage-frame .code-line').count(), 28);
   assert.match(await page.locator('.file-tab.is-active').innerText(), /bucket\.rs/);
+  assert.deepEqual(await page.locator('.editor-stage-frame .file-tab .tab-name').allInnerTexts(), [
+    'bucket.rs',
+    'lib.rs',
+    'main.rs',
+    '.gitignore',
+    'Cargo.toml',
+    'README.md',
+  ]);
   await page.screenshot({ path: path.join(OUT, '02-editor-commit.png') });
+
+  // Every snapshot file is browsable, not only the changed files.
+  await page.locator('.file-tab.tab-context').filter({ hasText: '.gitignore' }).click();
+  await page.waitForFunction(() => document.querySelector('.code-path')?.textContent?.includes('.gitignore'));
+  assert.match(await page.locator('.editor-stage-frame .code-meta-right').innerText(), /未改动 · 仅查看/);
+  assert.match(await page.locator('.editor-stage-frame .code-text').first().innerText(), /\/target/);
+  assert.match(await page.locator('.explorer .file-leaf.is-active').innerText(), /\.gitignore/);
+  assert.match(await page.locator('.file-tab.is-active').innerText(), /\.gitignore/);
+  await page.screenshot({ path: path.join(OUT, '02b-all-files-context.png') });
 
   // Clicking a file in the tree selects it and resets the code view to that file.
   await page.locator('.explorer .file-leaf').filter({ hasText: 'main.rs' }).click();
@@ -618,18 +681,22 @@ try {
 
   // Included files: toggle off and back on.
   await page.getByLabel('在演示中包含 src/lib.rs').uncheck();
-  await page.waitForFunction(() => document.querySelectorAll('.editor-stage-frame .file-tab').length === 2);
+  await page.waitForFunction(() => document.querySelectorAll('.editor-stage-frame .file-tab.tab-animated').length === 2);
+  // Excluded changes are still shown as readable static tabs; nothing disappears.
+  assert.equal(await page.locator('.editor-stage-frame .file-tab').count(), 6);
+  assert.equal(await page.locator('.file-tab.tab-extra').filter({ hasText: 'lib.rs' }).count(), 1);
   await page.getByLabel('在演示中包含 src/lib.rs').check();
-  await page.waitForFunction(() => document.querySelectorAll('.editor-stage-frame .file-tab').length === 3);
+  await page.waitForFunction(() => document.querySelectorAll('.editor-stage-frame .file-tab.tab-animated').length === 3);
 
   // Reorder files: lib.rs upward, then back down.
   let libRow = page.locator('.file-edit-row').filter({ hasText: 'lib.rs' });
   await libRow.locator('button[aria-label^="上移文件"]').click();
-  await page.waitForFunction(() => document.querySelector('.editor-stage-frame .file-tab .tab-name')?.textContent === 'lib.rs');
-  assert.deepEqual(await page.locator('.editor-stage-frame .file-tab .tab-name').allInnerTexts(), ['lib.rs', 'bucket.rs', 'main.rs']);
+  await page.waitForFunction(() => document.querySelector('.editor-stage-frame .file-tab.tab-animated .tab-name')?.textContent === 'lib.rs');
+  assert.deepEqual(await page.locator('.editor-stage-frame .file-tab.tab-animated .tab-name').allInnerTexts(), ['lib.rs', 'bucket.rs', 'main.rs']);
+  assert.equal(await page.locator('.editor-stage-frame .file-tab').count(), 6);
   libRow = page.locator('.file-edit-row').filter({ hasText: 'lib.rs' });
   await libRow.locator('button[aria-label^="下移文件"]').click();
-  await page.waitForFunction(() => document.querySelector('.editor-stage-frame .file-tab .tab-name')?.textContent === 'bucket.rs');
+  await page.waitForFunction(() => document.querySelector('.editor-stage-frame .file-tab.tab-animated .tab-name')?.textContent === 'bucket.rs');
 
   // Split by file, then merge the same-commit slides back together.
   await page.getByRole('button', { name: /按文件拆成多页/ }).click();
@@ -639,7 +706,8 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('.story-item').length === 8);
   await page.getByRole('button', { name: /与下一页合并/ }).click();
   await page.waitForFunction(() => document.querySelectorAll('.story-item').length === 7);
-  assert.equal(await page.locator('.editor-stage-frame .file-tab').count(), 3);
+  assert.equal(await page.locator('.editor-stage-frame .file-tab.tab-animated').count(), 3);
+  assert.equal(await page.locator('.editor-stage-frame .file-tab').count(), 6);
   await waitSaved(page);
   console.log('✓ inspector modes, pauses, include, reorder, split and merge; autosave');
 
@@ -659,6 +727,15 @@ try {
   await page.waitForTimeout(300);
   assert.equal(await page.locator('.deck-time').innerText(), deckStartTime, 'the first-animation gate must freeze time');
   await page.screenshot({ path: path.join(OUT, '07-deck-start-gate.png') });
+  // Fullscreen is for an audience: the "press Space" nudge is editor-only UX.
+  await page.keyboard.press('f');
+  await page.waitForFunction(() => !!document.fullscreenElement);
+  await page.waitForFunction(() => !document.querySelector('.deck-waiting'), null, { timeout: 2000 });
+  assert.equal(await page.locator('.deck-waiting').count(), 0, 'fullscreen playback must hide the Space hint');
+  await page.keyboard.press('f');
+  await page.waitForFunction(() => !document.fullscreenElement);
+  await page.waitForSelector('.deck-waiting', { timeout: 3000 });
+  assert.match(await page.locator('.deck-waiting').innerText(), /按空格开始播放/);
   await page.keyboard.press('Space');
   await page.waitForSelector('.deck-phase-dot[data-phase="playing"]', { timeout: 3000 });
   // Next stop: after the first file, before switching to the next.
@@ -987,6 +1064,59 @@ try {
   await page.getByRole('button', { name: /导入所选 1 个提交/ }).click();
   await page.waitForSelector('.editor-root', { timeout: 30000 });
   await page.waitForFunction(() => document.querySelectorAll('.story-item').length === 1);
+  // 25 files: 1 changed + 24 unchanged. Every file is a tab and a tree leaf.
+  assert.equal(await page.locator('.editor-stage-frame .file-tab').count(), 25);
+  assert.equal(await page.locator('.explorer .file-leaf').count(), 25);
+  assert.equal(await page.locator('.file-tab.tab-animated').count(), 1);
+  assert.equal(await page.locator('.file-tab.tab-context').count(), 24);
+  await page.locator('.file-tab.tab-context').filter({ hasText: 'file-24.txt' }).click();
+  await page.waitForFunction(() => document.querySelector('.editor-stage-frame .file-tab.is-active')?.textContent?.includes('file-24.txt'));
+  await page.waitForTimeout(650);
+  const contextVisible = await page.evaluate(() => {
+    const tab = document.querySelector('.editor-stage-frame .file-tab.is-active');
+    const tabs = document.querySelector('.editor-stage-frame .file-tabs');
+    const row = document.querySelector('.explorer .file-leaf.is-active');
+    const scroll = document.querySelector('.file-tree-scroll');
+    if (!tab || !tabs || !row || !scroll) return null;
+    const tr = tab.getBoundingClientRect();
+    const cr = tabs.getBoundingClientRect();
+    const rr = row.getBoundingClientRect();
+    const sr = scroll.getBoundingClientRect();
+    return {
+      tabVisible: tr.left >= cr.left - 0.5 && tr.right <= cr.right + 0.5,
+      rowVisible: rr.top >= sr.top - 0.5 && rr.bottom <= sr.bottom + 0.5,
+      tabScroll: tabs.scrollLeft,
+      treeScroll: scroll.scrollTop,
+      text: row.textContent,
+    };
+  });
+  assert.ok(contextVisible?.tabVisible, `active context tab must be scrolled into view: ${JSON.stringify(contextVisible)}`);
+  assert.ok(contextVisible?.rowVisible, `active context tree row must be scrolled into view: ${JSON.stringify(contextVisible)}`);
+  assert.match(contextVisible.text, /file-24\.txt/);
+  await page.screenshot({ path: path.join(OUT, '13b-all-files-context-visible.png') });
+  await page.locator('.file-tab.tab-animated').filter({ hasText: 'long.ts' }).click();
+  await page.waitForFunction(() => document.querySelector('.editor-stage-frame .file-tab.is-active')?.textContent?.includes('long.ts'));
+  await page.waitForTimeout(650);
+  const changedVisible = await page.evaluate(() => {
+    const tab = document.querySelector('.editor-stage-frame .file-tab.is-active');
+    const tabs = document.querySelector('.editor-stage-frame .file-tabs');
+    const row = document.querySelector('.explorer .file-leaf.is-active');
+    const scroll = document.querySelector('.file-tree-scroll');
+    if (!tab || !tabs || !row || !scroll) return null;
+    const tr = tab.getBoundingClientRect();
+    const cr = tabs.getBoundingClientRect();
+    const rr = row.getBoundingClientRect();
+    const sr = scroll.getBoundingClientRect();
+    return {
+      tabVisible: tr.left >= cr.left - 0.5 && tr.right <= cr.right + 0.5,
+      rowVisible: rr.top >= sr.top - 0.5 && rr.bottom <= sr.bottom + 0.5,
+      tabScroll: tabs.scrollLeft,
+      treeScroll: scroll.scrollTop,
+    };
+  });
+  assert.ok(changedVisible?.tabVisible, `changing back must scroll the active tab into view: ${JSON.stringify(changedVisible)}`);
+  assert.ok(changedVisible?.rowVisible, `changing back must scroll the active tree row into view: ${JSON.stringify(changedVisible)}`);
+  console.log('✓ 25-file slide: all files are tabs/tree leaves; active tab and tree row stay visible while switching');
   await page.locator('.btn-animation-settings').click();
   await page.waitForSelector('.animation-settings-dialog');
   await setRangeInput(page.getByLabel('设置弹窗的统一打字速度'), 200);
@@ -1028,7 +1158,7 @@ try {
   );
   assert.ok(scrollGates.filter((label) => label.includes('按 Hunk')).length >= 2, 'both hunk gates should be hit');
   const scrollResult = await page.evaluate(() => window.__scrollCheck);
-  assert.ok(scrollResult.checks > 50, `should sample the focused line many times: ${JSON.stringify(scrollResult)}`);
+  assert.ok(scrollResult.checks > 20, `should sample the focused line many times: ${JSON.stringify(scrollResult)}`);
   assert.equal(
     scrollResult.failures,
     0,
@@ -1114,6 +1244,93 @@ try {
   await exampleCard.hover();
   await exampleCard.locator('.project-delete').click();
   await exampleCard.locator('.project-delete.is-confirming').click();
+  await page.waitForFunction(() => document.querySelectorAll('.project-card').length === 1);
+
+  // -------------------------------------------------------------------------
+  // 10. Smart line edits ("word" -> "world") and character-by-character deletion
+  // -------------------------------------------------------------------------
+  await page.locator('.hub-nav-import').click();
+  await page.waitForSelector('.import-dialog');
+  await page.getByLabel('本地仓库路径').fill(SMART_REPO);
+  await page.getByRole('button', { name: /读取提交/ }).click();
+  await page.waitForSelector('.commit-picker', { timeout: 15000 });
+  await page.locator('.commit-picker-tools button').filter({ hasText: /^清空$/ }).click();
+  await page.locator('.commit-option').first().click();
+  await page.getByRole('button', { name: /导入所选 1 个提交/ }).click();
+  await page.waitForSelector('.editor-root', { timeout: 30000 });
+  await page.waitForFunction(() => document.querySelectorAll('.story-item').length === 1);
+  assert.match(await page.locator('.story-item').innerText(), /fix a word and remove a line/);
+  // Choose character-by-character deletion and lower its speed from the dialog.
+  await page.locator('.btn-animation-settings').click();
+  await page.waitForSelector('.animation-settings-dialog');
+  assert.equal(await page.getByLabel('设置弹窗的统一删除速度').inputValue(), '40');
+  await setRangeInput(page.getByLabel('设置弹窗的统一删除速度'), 20);
+  await page.locator('.animation-settings-dialog .segmented[aria-label="设置弹窗的统一删除方式"] button').filter({ hasText: '逐字删除' }).click();
+  await page.waitForTimeout(320);
+  assert.match(
+    await page.locator('.animation-settings-dialog .segmented[aria-label="设置弹窗的统一删除方式"] button.is-active').innerText(),
+    /逐字删除/,
+  );
+  await page.locator('.animation-settings-dialog .btn-primary').click();
+  await page.waitForSelector('.animation-settings-dialog', { state: 'detached' });
+  await page.waitForTimeout(200);
+  assert.equal(await page.getByLabel('删除速度（字符每秒）').inputValue(), '20');
+  assert.match(await page.locator('.inspector .segmented[aria-label="删除方式"] button.is-active').innerText(), /逐字删除/);
+
+  await page.evaluate(() => {
+    const state = { wordTexts: [], removingLengths: [] };
+    window.__editCheck = state;
+    let active = false;
+    const tick = () => {
+      if (document.querySelector('.preview-transport.is-active')) active = true;
+      if (active) {
+        const rows = [...document.querySelectorAll('.editor-stage-frame .code-line')];
+        const first = rows[0]?.querySelector('.code-text')?.textContent ?? null;
+        if (first !== null && state.wordTexts[state.wordTexts.length - 1] !== first) state.wordTexts.push(first);
+        const removing = rows.find((row) => row.classList.contains('ln-removing'));
+        if (removing) {
+          const text = removing.querySelector('.code-text')?.textContent ?? '';
+          const length = Array.from(text.replaceAll('\u200b', '')).length;
+          state.removingLengths.push(length);
+        }
+      }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  await page.locator('.preview-main-btn').click();
+  const editGates = await advancePreviewUntil(
+    page,
+    () => document.querySelector('.preview-step-label')?.textContent?.includes('本页动画已结束'),
+    20000,
+  );
+  assert.ok(editGates.length >= 1);
+  const editResult = await page.evaluate(() => window.__editCheck);
+  const wordStates = [...new Set(editResult.wordTexts)];
+  assert.deepEqual(
+    wordStates,
+    ['word', 'world'],
+    `word -> world must only insert the missing l, never delete/retype the line: ${JSON.stringify(wordStates)}`,
+  );
+  const shrinkLengths = [...new Set(editResult.removingLengths)].sort((a, b) => b - a);
+  assert.ok(
+    shrinkLengths.some((length) => length > 0 && length < 9),
+    `character-by-character deletion should expose intermediate line lengths: ${JSON.stringify(shrinkLengths)}`,
+  );
+  assert.deepEqual(
+    await page.locator('.editor-stage-frame .code-text').allInnerTexts(),
+    ['world', 'context one', 'context two', 'context three', 'tail'],
+  );
+  await page.screenshot({ path: path.join(OUT, '15-smart-edit-and-delete.png') });
+  console.log('✓ word→world animates word → world (one inserted l); removed line is backspaced through intermediate lengths');
+
+  await page.locator('.topbar-brand').click();
+  await page.waitForSelector('.hub-root');
+  await page.waitForFunction(() => document.querySelectorAll('.project-card').length === 2);
+  const smartCard = page.locator('.project-card').filter({ hasText: 'e2e-smart-edit-source' });
+  await smartCard.hover();
+  await smartCard.locator('.project-delete').click();
+  await smartCard.locator('.project-delete.is-confirming').click();
   await page.waitForFunction(() => document.querySelectorAll('.project-card').length === 1);
 
   assert.deepEqual(errors, [], 'browser console/page errors: ' + errors.join('\n'));

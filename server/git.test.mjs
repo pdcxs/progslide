@@ -112,6 +112,12 @@ test('getCommitDetails returns old/new content, statuses, trees and omissions', 
   // bucket (A), main (M), renamed (R), logo.bin (A), big.txt (A)
   assert.equal(detail.changesTotal, 5);
   assert.equal(detail.files.length, 3);
+  // Unchanged snapshot files are embedded too, so every file can be browsed.
+  const contextByPath = Object.fromEntries(detail.contextFiles.map((f) => [f.path, f]));
+  assert.equal(contextByPath['README.md'].content, '# Pulse\n');
+  assert.match(contextByPath['logo.bin'].omitted, /二进制/);
+  assert.match(contextByPath['big.txt'].omitted, /过大/);
+  assert.equal(contextByPath['src/bucket.rs'], undefined, 'changed files must not be duplicated as context');
   assert.equal(repo.git('status', '--porcelain'), before, 'reading must not change the working tree');
 });
 
@@ -122,6 +128,7 @@ test('root commit has no parent and a deletion commit exposes the removed conten
   assert.deepEqual(root.treeBefore, []);
   assert.deepEqual(root.files.map((f) => f.path).sort(), ['README.md', 'src/main.rs', 'src/old.ts']);
   assert.ok(root.files.every((f) => f.status === 'added' && f.oldContent === ''));
+  assert.deepEqual(root.contextFiles, []);
 
   const third = await getCommitDetails(repo.dir, repo.third);
   const removed = third.files.find((f) => f.path === 'src/renamed.ts');

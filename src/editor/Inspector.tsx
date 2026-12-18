@@ -15,6 +15,7 @@ import type {
   CanvasSlide,
   CommitFile,
   CommitSlide,
+  DeleteMode,
   EntranceAnimation,
   FileTypingMode,
   PauseMode,
@@ -23,7 +24,7 @@ import type {
   TextSlide,
   TypingMode,
 } from '../shared/types';
-import { ENTRANCE_LABEL, PAUSE_MODE_LABEL, SLIDE_KIND_LABEL } from '../shared/types';
+import { DELETE_MODE_LABEL, ENTRANCE_LABEL, PAUSE_MODE_LABEL, SLIDE_KIND_LABEL } from '../shared/types';
 import { baseName } from '../shared/program';
 import { CANVAS_TEMPLATES } from '../shared/canvasTemplates';
 import { ENTRANCE_OPTIONS, fileStatusLabel } from '../shared/defaults';
@@ -289,8 +290,30 @@ function DefaultsControls({
         display={`${zoomPercent}%`}
         ariaLabel="全局放大比例"
       />
+      <RangeControl
+        label="统一删除速度"
+        value={defaults.deleteSpeed}
+        min={10}
+        max={160}
+        step={1}
+        onChange={(value) => onDefaultsChange({ deleteSpeed: value })}
+        display={`${defaults.deleteSpeed} 字符/秒`}
+        ariaLabel="全局删除速度"
+      />
+      <Field label="统一删除方式" hint="逐字删除会从行尾退格；整块删除会先标记再整行移除。">
+        <Segmented<DeleteMode>
+          value={defaults.deleteMode}
+          onChange={(value) => onDefaultsChange({ deleteMode: value })}
+          ariaLabel="全局删除方式"
+          size="compact"
+          options={[
+            { value: 'block', label: '整块删除', title: '先标记待删除行，再整块移除；速度控制标记/移除时长' },
+            { value: 'typing', label: '逐字删除', title: '从行尾开始逐字符退格，再移除空行' },
+          ]}
+        />
+      </Field>
       <p className="defaults-panel-hint">
-        提交页与终端页默认跟随这里；每页的「跟随全局」开关可以改为单独设置。放大比例只作用于当前 Hunk。
+        提交页与终端页默认跟随这里；每页的「跟随全局」开关可以改为单独设置。放大比例只作用于当前 Hunk；等行数的替换行会先用字符级差异原地修改。
       </p>
     </section>
   );
@@ -352,8 +375,12 @@ function CommitFields({
   const effectiveSpeed = slide.typingSpeed ?? defaults.typingSpeed;
   const effectiveZoom = slide.zoomScale ?? defaults.zoomScale;
   const zoomPercent = Math.round(effectiveZoom * 100);
+  const effectiveDeleteSpeed = slide.deleteSpeed ?? defaults.deleteSpeed;
+  const effectiveDeleteMode = slide.deleteMode ?? defaults.deleteMode;
   const followsGlobalSpeed = slide.typingSpeed == null;
   const followsGlobalZoom = slide.zoomScale == null;
+  const followsGlobalDeleteSpeed = slide.deleteSpeed == null;
+  const followsGlobalDeleteMode = slide.deleteMode == null;
   const includedCount = slide.files.filter((f) => f.included).length;
   const setFiles = (files: CommitFile[]) => patch({ files });
   const moveFile = (index: number, direction: -1 | 1) => {
@@ -452,6 +479,49 @@ function CommitFields({
           globalValue={`${Math.round(defaults.zoomScale * 100)}%`}
           hint="只放大当前 Hunk 的代码行。"
         />
+        <OverrideRange
+          label="删除速度"
+          value={effectiveDeleteSpeed}
+          min={10}
+          max={160}
+          step={1}
+          onChange={(value) => patch({ deleteSpeed: value })}
+          display={`${effectiveDeleteSpeed} 字符/秒`}
+          ariaLabel="删除速度（字符每秒）"
+          following={followsGlobalDeleteSpeed}
+          onFollowingChange={(following) => patch({ deleteSpeed: following ? null : effectiveDeleteSpeed })}
+          followLabel="删除速度跟随全局"
+          globalValue={`${defaults.deleteSpeed} 字符/秒`}
+          hint="仅这一页的旧代码删除使用自定义速度。"
+        />
+        <div className={`override-range ${followsGlobalDeleteMode ? 'is-following' : 'is-custom'}`}>
+          <div className="override-range-head">
+            <span className="ui-field-label">删除方式</span>
+            <div className="override-follow">
+              <span>{followsGlobalDeleteMode ? '跟随全局' : '单独设置'}</span>
+              <Toggle
+                checked={followsGlobalDeleteMode}
+                onChange={(following) => patch({ deleteMode: following ? null : effectiveDeleteMode })}
+                ariaLabel="删除方式跟随全局"
+              />
+            </div>
+          </div>
+          <Segmented<DeleteMode>
+            value={effectiveDeleteMode}
+            onChange={(value) => patch({ deleteMode: value })}
+            ariaLabel="删除方式"
+            size="compact"
+            options={[
+              { value: 'block', label: '整块删除' },
+              { value: 'typing', label: '逐字删除' },
+            ]}
+          />
+          <p className="override-range-hint">
+            {followsGlobalDeleteMode
+              ? `使用全局默认 · ${DELETE_MODE_LABEL[defaults.deleteMode]}`
+              : '仅这一页的旧代码删除使用此方式；等行数替换行仍会字符级原地修改。'}
+          </p>
+        </div>
         <Field label="交互断点" hint={PAUSE_HELP[slide.pauseMode]}>
           <Segmented<PauseMode>
             value={slide.pauseMode}

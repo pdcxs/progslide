@@ -32,6 +32,7 @@ import type {
   Slide,
   TerminalSlide,
   TextSlide,
+  ProjectFonts,
 } from '../shared/types';
 import { DEFAULT_ANIMATION_DEFAULTS, resolveCommitMetaDisplay } from '../shared/types';
 import type { Appearance, ThemeFamilyId } from '../shared/themes';
@@ -48,12 +49,14 @@ import {
   type FileEventKind,
   type SlideSnapshot,
   type TerminalSnapshot,
+  type TextSnapshot,
 } from '../shared/program';
 import { highlightLines } from '../shared/highlight';
 import { languageLabel } from '../shared/languages';
 import { ancestorDirectories, buildFileTree, parseGeneratedPaths, type TreeNode } from '../shared/tree';
 import { MarkdownView } from '../shared/markdown';
 import { splitLines } from '../shared/diff';
+import { projectFontCssVars } from '../shared/fonts';
 
 export interface SlideMeta {
   index: number;
@@ -74,6 +77,7 @@ export interface SlideRendererProps {
   theme?: ThemeFamilyId;
   appearance?: Appearance;
   defaults?: AnimationDefaults;
+  fonts?: ProjectFonts;
 }
 
 function pad2(n: number): string {
@@ -102,6 +106,7 @@ export function SlideRenderer({
   theme = DEFAULT_THEME,
   appearance = DEFAULT_APPEARANCE,
   defaults = DEFAULT_ANIMATION_DEFAULTS,
+  fonts,
 }: SlideRendererProps) {
   let body: ReactNode;
   switch (slide.kind) {
@@ -122,7 +127,7 @@ export function SlideRenderer({
       body = <TerminalView slide={slide} snapshot={snapshot as TerminalSnapshot} />;
       break;
     case 'text':
-      body = <TextView slide={slide} />;
+      body = <TextView slide={slide} snapshot={snapshot.kind === 'text' ? (snapshot as TextSnapshot) : undefined} />;
       break;
     case 'canvas':
       body = <CanvasView slide={slide} />;
@@ -134,7 +139,7 @@ export function SlideRenderer({
       data-slide-id={slide.id}
       data-theme={theme}
       data-appearance={appearance}
-      style={themeCssVars(theme, appearance) as CSSProperties}
+      style={{ ...themeCssVars(theme, appearance), ...projectFontCssVars(fonts) } as CSSProperties}
     >
       {body}
       {slide.kind !== 'canvas' && <SlideFooter meta={meta} />}
@@ -231,6 +236,8 @@ function CommitView({
   const tabsRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const prevFocusRef = useRef<string | null>(null);
+  const scrollAnimRef = useRef<number | null>(null);
+  const scrollIgnoreUntilRef = useRef(0);
   const focusLensOn = slide.focusLens !== false;
   const zoomScale = resolveZoomScale(slide, defaults);
   const activeHunk = focusLensOn && !activeExtra ? snapshot.focusHunk : null;
@@ -301,6 +308,11 @@ function CommitView({
   useLayoutEffect(() => {
     const v = viewportRef.current;
     prevFocusRef.current = null;
+    if (scrollAnimRef.current !== null) {
+      cancelAnimationFrame(scrollAnimRef.current);
+      scrollAnimRef.current = null;
+    }
+    scrollIgnoreUntilRef.current = performance.now() + 90;
     if (v) v.scrollTop = 0;
   }, [snapshot.activeFileIndex, selectedContextPath]);
 
@@ -308,32 +320,83 @@ function CommitView({
     const v = viewportRef.current;
     if (!v || !scrollTargetId) return;
     let disposed = false;
+    const maxScrollTop = () => Math.max(0, v.scrollHeight - v.clientHeight);
+    const scrollInstantly = (next: number) => {
+      if (scrollAnimRef.current !== null) {
+        cancelAnimationFrame(scrollAnimRef.current);
+        scrollAnimRef.current = null;
+      }
+      v.scrollTop = Math.max(0, Math.min(maxScrollTop(), next));
+      scrollIgnoreUntilRef.current = performance.now() + 90;
+    };
+    const animateScrollTo = (target: number, duration: number) => {
+      const to = Math.max(0, Math.min(maxScrollTop(), target));
+      const from = v.scrollTop;
+      if (Math.abs(to - from) < 0.5) return;
+      if (scrollAnimRef.current !== null) cancelAnimationFrame(scrollAnimRef.current);
+      const startedAt = performance.now();
+      scrollIgnoreUntilRef.current = startedAt + duration + 140;
+      const tick = (now: number) => {
+        if (disposed) return;
+        const progress = Math.min(1, (now - startedAt) / duration);
+        const eased = 1 - Math.pow(1 - progress, 3);
+        v.scrollTop = from + (to - from) * eased;
+        scrollIgnoreUntilRef.current = Math.max(scrollIgnoreUntilRef.current, now + 80);
+        if (progress < 1) {
+          scrollAnimRef.current = requestAnimationFrame(tick);
+        } else {
+          v.scrollTop = to;
+          scrollAnimRef.current = null;
+        }
+      };
+      scrollAnimRef.current = requestAnimationFrame(tick);
+    };
     const keepVisible = (recenter: boolean) => {
       if (disposed) return;
       const row = v.querySelector<HTMLElement>(`[data-line-id="${scrollTargetId}"]`);
       if (!row) return;
-      const rr = row.getBoundingClientRect();
+      let rr = row.getBoundingClientRect();
       const vr = v.getBoundingClientRect();
       const topPad = 30;
       const bottomPad = 46;
-      if (recenter) {
-        // Center the new focus line/hunk with an immediate scroll. Smooth
-        // scrolling can lag behind a fast typewriter and leave the caret
-        // outside the viewport, so focus tracking must stay synchronous.
-        const desiredTop = vr.top + Math.min(118, Math.max(topPad, vr.height * 0.36));
-        v.scrollTop = Math.max(0, v.scrollTop + rr.top - desiredTop);
-        const after = row.getBoundingClientRect();
-        const vr2 = v.getBoundingClientRect();
-        if (after.top < vr2.top + 12) {
-          v.scrollTop = Math.max(0, v.scrollTop - (vr2.top + 12 - after.top));
-        }
-      } else if (rr.bottom > vr.bottom - bottomPad) {
-        // The line grew a wrapped row, or the hunk zoom transition pushed it
-        // down: move the viewport just enough to keep the caret row inside.
-        v.scrollTop += rr.bottom - (vr.bottom - bottomPad);
-      } else if (rr.top < vr.top + topPad) {
-        v.scrollTop = Math.max(0, v.scrollTop - (vr.top + topPad - rr.top));
+      if (vr.height <= 0 || rr.height <= 0) return;
+      // getBoundingClientRect is affected by the stage preview's scale, while
+      // scrollTop is in unscaled layout pixels. Convert before scrolling.
+      const scale = row.offsetHeight > 0 ? row.offsetHeight / rr.height : 1;
+      const minTop = vr.top + topPad;
+      const maxBottom = vr.bottom - bottomPad;
+      // Smooth scroll may never leave the active line off-screen. If it is
+      // already outside, make only the smallest immediate reveal first, then
+      // ease from that point to the comfortable reading position.
+      if (rr.bottom > maxBottom || rr.top < minTop) {
+        const delta = rr.bottom > maxBottom ? rr.bottom - maxBottom : rr.top - minTop;
+        scrollInstantly(v.scrollTop + delta / scale);
+        rr = row.getBoundingClientRect();
       }
+      const hunkRows = Array.from(v.querySelectorAll<HTMLElement>('.code-line.in-focus-hunk'));
+      const viewportHeight = vr.height;
+      const available = viewportHeight - topPad - bottomPad;
+      let target = v.scrollTop;
+      if (hunkRows.length > 0) {
+        const firstRect = hunkRows[0].getBoundingClientRect();
+        const lastRect = hunkRows[hunkRows.length - 1].getBoundingClientRect();
+        const hunkHeight = lastRect.bottom - firstRect.top;
+        if (available > 0 && hunkHeight <= available) {
+          // The whole hunk fits: prefer showing every changed line of it,
+          // centered in the comfortable scroll area. This also keeps the
+          // active line visible because it belongs to the hunk.
+          const desiredTop = vr.top + topPad + (available - hunkHeight) / 2;
+          target = v.scrollTop + (firstRect.top - desiredTop) / scale;
+        } else {
+          // A hunk taller than the viewport cannot fit; the active line wins.
+          const desiredTop = vr.top + Math.min(118, Math.max(topPad, viewportHeight * 0.36));
+          target = v.scrollTop + (rr.top - desiredTop) / scale;
+        }
+      } else {
+        const desiredTop = vr.top + Math.min(118, Math.max(topPad, viewportHeight * 0.36));
+        target = v.scrollTop + (rr.top - desiredTop) / scale;
+      }
+      animateScrollTo(target, recenter ? 280 : 150);
     };
     const isNewTarget = prevFocusRef.current !== scrollTargetId;
     prevFocusRef.current = scrollTargetId;
@@ -347,8 +410,16 @@ function CommitView({
       observer.observe(v);
       if (row) observer.observe(row);
     }
-    // If the user wheels away mid-playback, bring the active line back at once.
-    const onScroll = () => keepVisible(false);
+    // Ignore the scroll events produced by our own animation; a manual wheel
+    // or scrollbar drag cancels it and brings the active line back.
+    const onScroll = () => {
+      if (performance.now() < scrollIgnoreUntilRef.current) return;
+      if (scrollAnimRef.current !== null) {
+        cancelAnimationFrame(scrollAnimRef.current);
+        scrollAnimRef.current = null;
+      }
+      keepVisible(false);
+    };
     v.addEventListener('scroll', onScroll, { passive: true });
     const timers = [
       window.setTimeout(() => keepVisible(false), 180),
@@ -357,6 +428,10 @@ function CommitView({
     return () => {
       disposed = true;
       cancelAnimationFrame(afterLayout);
+      if (scrollAnimRef.current !== null) {
+        cancelAnimationFrame(scrollAnimRef.current);
+        scrollAnimRef.current = null;
+      }
       observer?.disconnect();
       v.removeEventListener('scroll', onScroll);
       for (const timer of timers) window.clearTimeout(timer);
@@ -519,8 +594,57 @@ function CommitView({
                 {viewLines.map((line, i) => {
                   const chunks = highlighted[i] ?? [];
                   const isCursor = snapshot.cursorLineId === line.id;
+                  const lineCharCount = Array.from(line.text).length;
+                  const caretAt =
+                    isCursor
+                      ? Math.max(0, Math.min(lineCharCount, snapshot.cursorIndex ?? lineCharCount))
+                      : null;
+                  const caretUnit =
+                    caretAt === null ? null : Array.from(line.text).slice(0, caretAt).join('').length;
                   const isFocus = focusingLine && i === focusIndex;
                   const inHunk = !!activeHunk && lineInHunk(line);
+                  const pieces: ReactNode[] = [];
+                  if (chunks.length === 0) pieces.push('\u200b');
+                  let caretRendered = false;
+                  let chunkOffset = 0;
+                  chunks.forEach((chunk, j) => {
+                    const tokenClass = chunk.types
+                      .map((t) => `tok-${t.replace(/[^a-zA-Z0-9_-]/g, '')}`)
+                      .join(' ');
+                    const text = chunk.text;
+                    const end = chunkOffset + text.length;
+                    const caretHere =
+                      caretUnit !== null && !caretRendered && caretUnit >= chunkOffset && caretUnit <= end;
+                    if (caretHere) {
+                      const local = caretUnit - chunkOffset;
+                      if (local > 0) {
+                        pieces.push(
+                          <span key={`${j}-before`} className={tokenClass}>
+                            {text.slice(0, local)}
+                          </span>,
+                        );
+                      }
+                      pieces.push(<span key={`caret-${j}`} className="code-caret" aria-hidden="true" />);
+                      if (local < text.length) {
+                        pieces.push(
+                          <span key={`${j}-after`} className={tokenClass}>
+                            {text.slice(local)}
+                          </span>,
+                        );
+                      }
+                      caretRendered = true;
+                    } else {
+                      pieces.push(
+                        <span key={j} className={tokenClass}>
+                          {text}
+                        </span>,
+                      );
+                    }
+                    chunkOffset = end;
+                  });
+                  if (caretUnit !== null && !caretRendered) {
+                    pieces.push(<span key="caret-tail" className="code-caret" aria-hidden="true" />);
+                  }
                   return (
                     <div
                       key={line.id}
@@ -531,19 +655,7 @@ function CommitView({
                         {i + 1}
                       </span>
                       <span className="code-text">
-                        {chunks.length === 0
-                          ? '\u200b'
-                          : chunks.map((chunk, j) => (
-                              <span
-                                key={j}
-                                className={chunk.types
-                                  .map((t) => `tok-${t.replace(/[^a-zA-Z0-9_-]/g, '')}`)
-                                  .join(' ')}
-                              >
-                                {chunk.text}
-                              </span>
-                            ))}
-                        {isCursor && <span className="code-caret" aria-hidden="true" />}
+                        {pieces}
                       </span>
                     </div>
                   );
@@ -1002,7 +1114,8 @@ function GeneratedTree({ nodes, depth }: { nodes: TreeNode[]; depth: number }) {
 // Text slide
 // ---------------------------------------------------------------------------
 
-function TextView({ slide }: { slide: TextSlide }) {
+function TextView({ slide, snapshot }: { slide: TextSlide; snapshot?: TextSnapshot }) {
+  const visibleChars = snapshot?.visibleChars;
   if (slide.layout === 'hero') {
     return (
       <div className="text-slide text-hero">
@@ -1012,7 +1125,7 @@ function TextView({ slide }: { slide: TextSlide }) {
             A STORY IN CODE
           </div>
           {slide.title && <h1 className="hero-title">{slide.title}</h1>}
-          <MarkdownView source={slide.markdown} className="hero-markdown" />
+          <MarkdownView source={slide.markdown} className="hero-markdown" visibleChars={visibleChars} />
         </div>
         <div className="hero-orbit orbit-a" aria-hidden="true" />
         <div className="hero-orbit orbit-b" aria-hidden="true" />
@@ -1028,7 +1141,7 @@ function TextView({ slide }: { slide: TextSlide }) {
         </div>
         {slide.title && <h1 className="content-title">{slide.title}</h1>}
         <div className="content-rule" />
-        <MarkdownView source={slide.markdown} className="content-markdown" />
+        <MarkdownView source={slide.markdown} className="content-markdown" visibleChars={visibleChars} />
       </div>
     </div>
   );

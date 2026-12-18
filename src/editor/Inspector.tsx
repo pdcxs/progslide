@@ -20,8 +20,10 @@ import type {
   EntranceAnimation,
   FileTypingMode,
   PauseMode,
+  ProjectFonts,
   Slide,
   TerminalSlide,
+  TextRevealEffect,
   TextSlide,
   TypingMode,
 } from '../shared/types';
@@ -34,6 +36,8 @@ import {
   resolveCommitMetaDisplay,
 } from '../shared/types';
 import { baseName } from '../shared/program';
+import { markdownUnits } from '../shared/markdownBlocks';
+import { resolveProjectFonts, sanitizeFontFamily } from '../shared/fonts';
 import { CANVAS_TEMPLATES } from '../shared/canvasTemplates';
 import { ENTRANCE_OPTIONS, fileStatusLabel } from '../shared/defaults';
 import type { Appearance, ThemeFamilyId } from '../shared/themes';
@@ -94,6 +98,8 @@ export interface InspectorProps {
   onAppearanceChange: (appearance: Appearance) => void;
   defaults: AnimationDefaults;
   onDefaultsChange: (patch: Partial<AnimationDefaults>) => void;
+  fonts?: ProjectFonts;
+  onFontsChange: (patch: Partial<ProjectFonts>) => void;
   onChange: (next: Slide) => void;
   onDelete: () => void;
   onDuplicate: () => void;
@@ -114,6 +120,8 @@ export function Inspector({
   onAppearanceChange,
   defaults,
   onDefaultsChange,
+  fonts,
+  onFontsChange,
   onChange,
   onDelete,
   onDuplicate,
@@ -167,6 +175,7 @@ export function Inspector({
           onAppearanceChange={onAppearanceChange}
         />
         <DefaultsControls defaults={defaults} onDefaultsChange={onDefaultsChange} />
+        <FontControls fonts={fonts} onFontsChange={onFontsChange} />
         <section className="panel-section start-gate-section" aria-label="首段动画设置">
           <div className="focus-lens-row">
             <div>
@@ -269,6 +278,71 @@ function ThemeControls({
         </span>
       </div>
       <p className="theme-panel-hint">{family.note}。应用于所有幻灯片、总览与放映。</p>
+    </section>
+  );
+}
+
+function FontControls({
+  fonts,
+  onFontsChange,
+}: {
+  fonts?: ProjectFonts;
+  onFontsChange: (patch: Partial<ProjectFonts>) => void;
+}) {
+  const resolved = resolveProjectFonts(fonts);
+  const custom = Boolean(resolved.ui || resolved.code);
+  return (
+    <section className="panel-section fonts-panel" aria-label="项目字体设置">
+      <div className="section-title-row">
+        <div className="section-title">字体</div>
+        <button
+          type="button"
+          className="fonts-reset-btn"
+          disabled={!custom}
+          onClick={() => onFontsChange({ ui: '', code: '' })}
+        >
+          恢复默认
+        </button>
+      </div>
+      <p className="field-help">
+        应用到画布、放映和离线导出。填本机已安装的字体名即可（可写多个，用逗号分隔）；缺失时会自动回退到内置字体。编辑器工作台本身保持原字体。
+      </p>
+      <Field label="界面与正文" hint="例如 Fira Sans、Inter 或「思源黑体」。留空使用内置 Manrope。">
+        <input
+          className="ps-input"
+          value={fonts?.ui ?? ''}
+          list="progslide-ui-font-options"
+          onChange={(e) => onFontsChange({ ui: e.target.value })}
+          onBlur={(e) => onFontsChange({ ui: sanitizeFontFamily(e.target.value) })}
+          placeholder="Manrope（默认）"
+          aria-label="自定义正文字体"
+          maxLength={160}
+          spellCheck={false}
+        />
+        <datalist id="progslide-ui-font-options">
+          {['Manrope', 'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', 'Georgia', 'serif'].map((name) => (
+            <option key={name} value={name} />
+          ))}
+        </datalist>
+      </Field>
+      <Field label="代码字体" hint="例如 Fira Code、Cascadia Code、Consolas。留空使用内置 JetBrains Mono；建议选择等宽字体。">
+        <input
+          className="ps-input"
+          value={fonts?.code ?? ''}
+          list="progslide-code-font-options"
+          onChange={(e) => onFontsChange({ code: e.target.value })}
+          onBlur={(e) => onFontsChange({ code: sanitizeFontFamily(e.target.value) })}
+          placeholder="JetBrains Mono（默认）"
+          aria-label="自定义代码字体"
+          maxLength={160}
+          spellCheck={false}
+        />
+        <datalist id="progslide-code-font-options">
+          {['JetBrains Mono', 'Fira Code', 'Cascadia Code', 'Consolas', 'Source Code Pro', 'SF Mono', 'Menlo', 'Ubuntu Mono', 'monospace'].map((name) => (
+            <option key={name} value={name} />
+          ))}
+        </datalist>
+      </Field>
     </section>
   );
 }
@@ -891,8 +965,27 @@ function TerminalFields({
 // Text
 // ---------------------------------------------------------------------------
 
+const TEXT_UNIT_KIND_LABEL: Record<string, string> = {
+  paragraph: '段落',
+  heading: '标题',
+  'list-item': '列表',
+  code: '代码',
+  quote: '引用',
+};
+
 function TextFields({ slide, onChange }: { slide: TextSlide; onChange: (next: Slide) => void }) {
   const patch = (next: Partial<TextSlide>) => onChange({ ...slide, ...next });
+  const units = markdownUnits(slide.markdown);
+  const revealOnSpace = slide.revealOnSpace ?? [];
+  const revealSet = new Set(revealOnSpace);
+  const effect: TextRevealEffect = slide.revealEffect === 'instant' ? 'instant' : 'typing';
+  const nonEmptyIds = units.filter((unit) => unit.chars > 0).map((unit) => unit.id);
+  const toggleUnit = (id: string, checked: boolean) => {
+    const next = new Set(revealSet);
+    if (checked) next.add(id);
+    else next.delete(id);
+    patch({ revealOnSpace: units.map((unit) => unit.id).filter((unitId) => next.has(unitId)) });
+  };
   return (
     <>
       <section className="panel-section">
@@ -928,6 +1021,59 @@ function TextFields({ slide, onChange }: { slide: TextSlide; onChange: (next: Sl
             onChange={(e) => patch({ markdown: e.target.value })}
             placeholder="写下你想说的话……"
             aria-label="Markdown 正文"
+          />
+        </Field>
+      </section>
+      <section className="panel-section text-reveal-section" aria-label="文本分步显示设置">
+        <div className="section-title-row">
+          <div className="section-title">按空格显示</div>
+          <div className="commit-details-actions">
+            <button type="button" onClick={() => patch({ revealOnSpace: nonEmptyIds })}>
+              全选
+            </button>
+            <button type="button" onClick={() => patch({ revealOnSpace: [] })}>
+              全不选
+            </button>
+          </div>
+        </div>
+        <p className="field-help">
+          勾选的内容会先隐藏；预览或放映时每按一次 Space 显示下一项。列表的每一项都可以单独选择。
+        </p>
+        {units.length === 0 ? (
+          <p className="field-help">正文为空，先写一些内容。</p>
+        ) : (
+          <div className="text-reveal-units">
+            {units.map((unit, index) => (
+              <label className={`text-reveal-unit ${revealSet.has(unit.id) ? 'is-selected' : ''}`} key={unit.id}>
+                <input
+                  type="checkbox"
+                  checked={revealSet.has(unit.id)}
+                  disabled={unit.chars === 0}
+                  onChange={(e) => toggleUnit(unit.id, e.target.checked)}
+                  aria-label={`按空格显示第 ${index + 1} 项：${unit.label}`}
+                />
+                <span className="text-reveal-kind">{TEXT_UNIT_KIND_LABEL[unit.kind] ?? unit.kind}</span>
+                <span className="text-reveal-preview" title={unit.label}>
+                  {unit.label}
+                </span>
+                <span className="text-reveal-count">{unit.chars} 字</span>
+              </label>
+            ))}
+          </div>
+        )}
+        <Field
+          label="出现动画"
+          hint="只作用于勾选了按空格显示的内容；逐字显示使用项目的统一打字速度，列表项会保留自己的序号。"
+        >
+          <Segmented<TextRevealEffect>
+            value={effect}
+            onChange={(value) => patch({ revealEffect: value })}
+            ariaLabel="文本逐项出现动画"
+            size="compact"
+            options={[
+              { value: 'typing', label: '逐字打字', title: '每个字符按统一打字速度逐字出现' },
+              { value: 'instant', label: '一下子出现', title: '按空格后整个选中项一次出现' },
+            ]}
           />
         </Field>
       </section>

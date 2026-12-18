@@ -166,11 +166,17 @@ export interface TerminalSlide extends SlideBase {
   generatedFiles: string;
 }
 
+export type TextRevealEffect = 'typing' | 'instant';
+
 export interface TextSlide extends SlideBase {
   kind: 'text';
   title: string;
   markdown: string;
   layout: 'hero' | 'content';
+  /** Markdown units (list items are individual) hidden until Space reveals them. */
+  revealOnSpace?: string[];
+  /** How gated units appear. Missing/old slides use instant full content and no gates. */
+  revealEffect?: TextRevealEffect;
 }
 
 export interface CanvasSlide extends SlideBase {
@@ -184,6 +190,13 @@ export type Slide = CommitSlide | TerminalSlide | TextSlide | CanvasSlide;
 export interface ProjectSource {
   repoName?: string;
   repoPath?: string;
+}
+
+export interface ProjectFonts {
+  /** Custom CSS font-family list for slide/body text; empty = built-in Manrope. */
+  ui?: string;
+  /** Custom CSS font-family list for code; empty = built-in JetBrains Mono. */
+  code?: string;
 }
 
 export interface Project {
@@ -200,6 +213,8 @@ export interface Project {
   appearance: Appearance;
   /** Unified animation defaults; individual slides may override them. */
   defaults: AnimationDefaults;
+  /** Optional project-wide custom font families for slides and code. */
+  fonts?: ProjectFonts;
   /** Versioned presentation defaults; v2 makes every slide pause before its first animation. */
   behaviorVersion?: number;
 }

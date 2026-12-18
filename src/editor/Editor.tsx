@@ -22,7 +22,7 @@ import {
   Type,
   X,
 } from 'lucide-react';
-import type { AnimationDefaults, DeleteMode, Project, Slide, SlideKind, CommitSlide } from '../shared/types';
+import type { AnimationDefaults, DeleteMode, Project, ProjectFonts, Slide, SlideKind, CommitSlide } from '../shared/types';
 import { DELETE_MODE_LABEL } from '../shared/types';
 import type { Appearance, ThemeFamilyId } from '../shared/themes';
 import { createNewSlide, uid } from '../shared/defaults';
@@ -363,6 +363,12 @@ export function Editor({
     [changeProject],
   );
 
+  const updateFonts = useCallback(
+    (patch: Partial<ProjectFonts>) =>
+      changeProject((p) => ({ ...p, fonts: { ...p.fonts, ...patch } })),
+    [changeProject],
+  );
+
   const reorderSlides = useCallback(
     (from: number, to: number) => {
       changeProject((p) => {
@@ -696,6 +702,8 @@ export function Editor({
               onThemeChange={updateTheme}
               onAppearanceChange={updateAppearance}
               onDefaultsChange={updateDefaults}
+              fonts={project.fonts}
+              onFontsChange={updateFonts}
               onChange={updateSlide}
               onDelete={() => {
                 if (selectedSlide.kind === 'commit') {

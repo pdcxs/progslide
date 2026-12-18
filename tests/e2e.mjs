@@ -354,6 +354,37 @@ try {
   assert.match(await page.locator('.editor-stage-frame .commit-meta').innerText(), /林默[\s\S]*2026[\s\S]*个文件[\s\S]*断点/);
   console.log('✓ commit details: default full row, partial toggles + custom text, hide-all, and restore-all');
 
+  // Project fonts: custom UI and code families apply to the slide preview; reset restores built-ins.
+  const codeFontInput = page.getByLabel('自定义代码字体');
+  const uiFontInput = page.getByLabel('自定义正文字体');
+  assert.equal(await codeFontInput.getAttribute('placeholder'), 'JetBrains Mono（默认）');
+  await uiFontInput.fill('Inter');
+  await codeFontInput.fill('Fira Code');
+  await page.waitForTimeout(260);
+  const customFontStyle = await page.evaluate(() => {
+    const stage = document.querySelector('.editor-stage-frame .ps-slide');
+    const code = document.querySelector('.editor-stage-frame .code-text');
+    if (!stage || !code) return null;
+    return {
+      ui: getComputedStyle(stage).fontFamily,
+      code: getComputedStyle(code).fontFamily,
+      uiVar: stage.style.getPropertyValue('--font-ui'),
+      codeVar: stage.style.getPropertyValue('--font-mono'),
+    };
+  });
+  assert.match(customFontStyle?.ui ?? '', /Inter/);
+  assert.match(customFontStyle?.code ?? '', /Fira Code/);
+  assert.match(customFontStyle?.uiVar ?? '', /Inter/);
+  assert.match(customFontStyle?.codeVar ?? '', /Fira Code/);
+  await page.screenshot({ path: path.join(OUT, '02d-custom-fonts.png') });
+  await page.locator('.fonts-panel').getByRole('button', { name: '恢复默认' }).click();
+  await page.waitForTimeout(260);
+  assert.equal(await codeFontInput.inputValue(), '');
+  assert.equal(await uiFontInput.inputValue(), '');
+  const resetFontStyle = await page.locator('.editor-stage-frame .code-text').first().evaluate((el) => getComputedStyle(el).fontFamily);
+  assert.match(resetFontStyle, /JetBrains Mono/);
+  console.log('✓ custom body/code fonts apply to the slide and reset to built-ins');
+
   const oldTotalText = await page.locator('.preview-time').innerText();
   assert.match(oldTotalText, /0:0\d/);
   await page.locator('.preview-main-btn').click();
@@ -949,6 +980,100 @@ try {
   await page.waitForTimeout(850);
   await page.screenshot({ path: path.join(OUT, '08-editor-custom-text.png') });
 
+  // Text slide: choose individual reveal units (list items) and Space-gate them.
+  await page.locator('.preview-stop-btn').click();
+  await page.waitForTimeout(160);
+  const revealSection = page.locator('.text-reveal-section');
+  assert.equal(await revealSection.locator('.text-reveal-unit').count(), 4);
+  assert.match(
+    await page.locator('.inspector .segmented[aria-label="文本逐项出现动画"] button.is-active').innerText(),
+    /逐字打字/,
+  );
+  await setRangeInput(page.getByLabel('全局打字速度'), 10);
+  await page.waitForTimeout(220);
+  await page.getByLabel(/^按空格显示第 2 项：/).check();
+  await page.getByLabel(/^按空格显示第 3 项：/).check();
+  await page.waitForTimeout(240);
+  assert.equal(await revealSection.locator('.text-reveal-unit.is-selected').count(), 2);
+  await page.evaluate(() => {
+    const samples = [];
+    window.__textRevealSamples = samples;
+    let active = false;
+    const tick = () => {
+      if (document.querySelector('.preview-transport.is-active')) active = true;
+      if (active) {
+        samples.push(
+          [...document.querySelectorAll('.editor-stage-frame .md-list li')].map((li) => li.textContent ?? ''),
+        );
+      }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  await page.locator('.preview-main-btn').click();
+  await page.waitForFunction(
+    () => document.querySelector('.preview-step-label')?.textContent?.includes('等待按空格继续 · 文本第 1 项'),
+    null,
+    { timeout: 4000 },
+  );
+  assert.equal(await page.locator('.editor-stage-frame .md-list').count(), 0, 'checked list items start hidden');
+  assert.equal(await page.locator('.editor-stage-frame .content-title').innerText(), 'E2E 自定义卡片');
+  assert.equal(await page.locator('.editor-stage-frame .md-quote').count(), 1, 'unchecked quote is visible from the start');
+  await page.keyboard.press('Space');
+  await page.waitForFunction(
+    () => document.querySelector('.preview-step-label')?.textContent?.includes('文本第 2 项'),
+    null,
+    { timeout: 6000 },
+  );
+  const revealSamples = await page.evaluate(() => window.__textRevealSamples);
+  assert.ok(
+    revealSamples.some((items) => items.length === 1 && items[0].length > 0 && items[0].length < Array.from('加粗的文字').length),
+    `typing effect should expose partial first list item text: ${JSON.stringify(revealSamples.slice(0, 12))}`,
+  );
+  assert.deepEqual(await page.locator('.editor-stage-frame .md-list li').allInnerTexts(), ['加粗的文字']);
+  assert.equal(await page.locator('.editor-stage-frame .md-body strong').innerText(), '加粗');
+  await page.keyboard.press('Space');
+  await page.waitForFunction(
+    () => document.querySelector('.preview-step-label')?.textContent?.includes('本页动画已结束'),
+    null,
+    { timeout: 5000 },
+  );
+  assert.deepEqual(await page.locator('.editor-stage-frame .md-list li').allInnerTexts(), ['加粗的文字', '以及 行内代码']);
+  assert.equal(await page.locator('.editor-stage-frame .md-inline-code').innerText(), '行内代码');
+  await page.screenshot({ path: path.join(OUT, '08b-text-reveal.png') });
+  await page.locator('.preview-stop-btn').click();
+  await page.waitForTimeout(160);
+
+  // Switch the same selected units to an instant (whole item) reveal.
+  await page.locator('.inspector .segmented[aria-label="文本逐项出现动画"] button').filter({ hasText: '一下子出现' }).click();
+  await page.waitForTimeout(220);
+  await page.locator('.preview-main-btn').click();
+  await page.waitForFunction(
+    () => document.querySelector('.preview-step-label')?.textContent?.includes('等待按空格继续 · 文本第 1 项'),
+    null,
+    { timeout: 4000 },
+  );
+  assert.equal(await page.locator('.editor-stage-frame .md-list').count(), 0);
+  await page.keyboard.press('Space');
+  await page.waitForFunction(
+    () => document.querySelector('.preview-step-label')?.textContent?.includes('文本第 2 项'),
+    null,
+    { timeout: 2000 },
+  );
+  assert.deepEqual(await page.locator('.editor-stage-frame .md-list li').allInnerTexts(), ['加粗的文字']);
+  await page.keyboard.press('Space');
+  await page.waitForFunction(
+    () => document.querySelector('.preview-step-label')?.textContent?.includes('本页动画已结束'),
+    null,
+    { timeout: 2000 },
+  );
+  assert.deepEqual(await page.locator('.editor-stage-frame .md-list li').allInnerTexts(), ['加粗的文字', '以及 行内代码']);
+  await page.locator('.preview-stop-btn').click();
+  await page.waitForTimeout(160);
+  await setRangeInput(page.getByLabel('全局打字速度'), 60);
+  await page.waitForTimeout(220);
+  console.log('✓ text slide: selected list items await Space and reveal by typing or instantly');
+
   // Custom Canvas slide with the default animated-canvas template.
   await page.locator('.add-slide-btn').click();
   await page.getByRole('menuitem', { name: /Canvas 组件/ }).click();
@@ -1152,7 +1277,17 @@ try {
   await page.waitForSelector('.animation-settings-dialog', { state: 'detached' });
   await page.waitForTimeout(200);
   await page.evaluate(() => {
-    const state = { checks: 0, failures: 0, maxScrollTop: 0, firstFailure: null };
+    const state = {
+      checks: 0,
+      failures: 0,
+      maxScrollTop: 0,
+      firstFailure: null,
+      hunkChecks: 0,
+      hunkFailures: 0,
+      firstHunkFailure: null,
+      scrollChanges: 0,
+      lastScrollTop: -1,
+    };
     window.__scrollCheck = state;
     const sample = () => {
       const row = document.querySelector('.editor-stage-frame .code-line.is-focus');
@@ -1172,6 +1307,28 @@ try {
           };
         }
         state.maxScrollTop = Math.max(state.maxScrollTop, viewport.scrollTop);
+        const top = Math.round(viewport.scrollTop);
+        if (state.lastScrollTop >= 0 && top !== state.lastScrollTop) state.scrollChanges++;
+        state.lastScrollTop = top;
+        // Whenever the focused hunk is small enough to fit, prefer showing all
+        // of its changed rows (the active line is necessarily among them).
+        const hunkRows = [...document.querySelectorAll('.editor-stage-frame .code-line.in-focus-hunk')];
+        if (hunkRows.length > 0) {
+          state.hunkChecks++;
+          const rects = hunkRows.map((hunkRow) => hunkRow.getBoundingClientRect());
+          const hunkTop = Math.min(...rects.map((rect) => rect.top));
+          const hunkBottom = Math.max(...rects.map((rect) => rect.bottom));
+          if (hunkTop < vr.top - 0.5 || hunkBottom > vr.bottom + 0.5) {
+            state.hunkFailures++;
+            state.firstHunkFailure ??= {
+              hunkTop,
+              hunkBottom,
+              viewTop: vr.top,
+              viewBottom: vr.bottom,
+              rows: hunkRows.length,
+            };
+          }
+        }
       }
       requestAnimationFrame(sample);
     };
@@ -1192,9 +1349,19 @@ try {
     `the line being typed must never leave the viewport: ${JSON.stringify(scrollResult.firstFailure)}`,
   );
   assert.ok(scrollResult.maxScrollTop > 100, `the long-file viewport should scroll: ${JSON.stringify(scrollResult)}`);
+  assert.ok(scrollResult.hunkChecks > 0, 'should sample the focused hunk rows');
+  assert.equal(
+    scrollResult.hunkFailures,
+    0,
+    `a fitting focused hunk should stay fully inside the viewport: ${JSON.stringify(scrollResult.firstHunkFailure)}`,
+  );
+  assert.ok(
+    scrollResult.scrollChanges > 10,
+    `scroll position should ease through intermediate values rather than only jumping: ${JSON.stringify(scrollResult)}`,
+  );
   assert.equal(await page.locator('.editor-stage-frame .code-line').count(), 96);
   await page.screenshot({ path: path.join(OUT, '13-long-file-scroll.png') });
-  console.log('✓ 96-line/two-hunk file: viewport scrolls and the typed line stays inside it on every sampled frame');
+  console.log('✓ 96-line/two-hunk file: smooth scrolling keeps the typed line and its whole focused hunk in view');
 
   await page.locator('.topbar-brand').click();
   await page.waitForSelector('.hub-root');
@@ -1305,7 +1472,7 @@ try {
   assert.match(await page.locator('.inspector .segmented[aria-label="删除方式"] button.is-active').innerText(), /逐字删除/);
 
   await page.evaluate(() => {
-    const state = { wordTexts: [], removingLengths: [] };
+    const state = { wordTexts: [], removingLengths: [], caretSamples: [] };
     window.__editCheck = state;
     let active = false;
     const tick = () => {
@@ -1319,6 +1486,19 @@ try {
           const text = removing.querySelector('.code-text')?.textContent ?? '';
           const length = Array.from(text.replaceAll('\u200b', '')).length;
           state.removingLengths.push(length);
+        }
+        const caret = rows.find((row) => row.classList.contains('is-cursor'))?.querySelector('.code-caret');
+        if (caret) {
+          const textEl = caret.closest('.code-text');
+          if (textEl) {
+            const lineText = (textEl.textContent ?? '').replaceAll('\u200b', '');
+            const range = document.createRange();
+            range.setStart(textEl, 0);
+            range.setEndBefore(caret);
+            const before = range.toString().replaceAll('\u200b', '');
+            const sample = `${lineText}|${Array.from(before).length}`;
+            if (state.caretSamples[state.caretSamples.length - 1] !== sample) state.caretSamples.push(sample);
+          }
         }
       }
       requestAnimationFrame(tick);
@@ -1344,12 +1524,27 @@ try {
     shrinkLengths.some((length) => length > 0 && length < 9),
     `character-by-character deletion should expose intermediate line lengths: ${JSON.stringify(shrinkLengths)}`,
   );
+  assert.ok(
+    editResult.caretSamples.includes('world|4'),
+    `caret should sit after the inserted l (before the final d), not at line end: ${JSON.stringify(editResult.caretSamples)}`,
+  );
+  assert.ok(
+    !editResult.caretSamples.includes('world|5'),
+    `caret must not jump to the end of the changed line: ${JSON.stringify(editResult.caretSamples)}`,
+  );
+  assert.ok(
+    editResult.caretSamples.some((sample) => {
+      const [text, before] = sample.split('|');
+      return text.startsWith('remove') && text.length > 0 && text.length < 9 && Number(before) === Array.from(text).length;
+    }),
+    `backspace caret should follow the shortening line end: ${JSON.stringify(editResult.caretSamples)}`,
+  );
   assert.deepEqual(
     await page.locator('.editor-stage-frame .code-text').allInnerTexts(),
     ['world', 'context one', 'context two', 'context three', 'tail'],
   );
   await page.screenshot({ path: path.join(OUT, '15-smart-edit-and-delete.png') });
-  console.log('✓ word→world animates word → world (one inserted l); removed line is backspaced through intermediate lengths');
+  console.log('✓ word→world animates word → world (one inserted l) with caret after l; backspaced line keeps the caret at its changing end');
 
   await page.locator('.topbar-brand').click();
   await page.waitForSelector('.hub-root');

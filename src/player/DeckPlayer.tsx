@@ -25,6 +25,7 @@ import { SLIDE_KIND_LABEL } from '../shared/types';
 import { slideDisplayTitle as getSlideTitle } from '../shared/defaults';
 import { getStaticSnapshot } from '../shared/program';
 import { themeCssVars } from '../shared/themes';
+import { projectFontCssVars } from '../shared/fonts';
 import { StageFrame } from '../slide/StageFrame';
 import { SlideRenderer } from '../slide/SlideRenderer';
 import { useSlidePlayback, type SlidePlayback } from './useSlidePlayback';
@@ -354,7 +355,12 @@ export function DeckPlayer({ project, startIndex = 0, onExit, standalone = false
       ref={rootRef}
       data-theme={project.theme}
       data-appearance={project.appearance}
-      style={themeCssVars(project.theme, project.appearance) as CSSProperties}
+      style={
+        {
+          ...themeCssVars(project.theme, project.appearance),
+          ...projectFontCssVars(project.fonts),
+        } as CSSProperties
+      }
       onPointerMove={wakeUi}
       onPointerDown={wakeUi}
       role="application"
@@ -402,6 +408,7 @@ export function DeckPlayer({ project, startIndex = 0, onExit, standalone = false
               theme={project.theme}
               appearance={project.appearance}
               defaults={project.defaults}
+              fonts={project.fonts}
             />
           </StageFrame>
         </div>
@@ -548,6 +555,7 @@ export function DeckPlayer({ project, startIndex = 0, onExit, standalone = false
                           theme={project.theme}
                           appearance={project.appearance}
                           defaults={project.defaults}
+                          fonts={project.fonts}
                         />
                       </StageFrame>
                     )}

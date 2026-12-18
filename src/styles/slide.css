@@ -811,11 +811,14 @@
 }
 
 .code-caret {
+  position: relative;
   display: inline-block;
   width: 2px;
   height: 1.16em;
-  margin-left: 1px;
+  margin-left: -1px;
+  margin-right: -1px;
   vertical-align: -0.2em;
+  border-radius: 1px;
   background: var(--th-accent);
   box-shadow: 0 0 8px rgba(var(--th-accent-rgb), 0.55);
   animation: ps-caret 1s steps(2, start) infinite;
@@ -2188,4 +2191,16 @@
   font: 500 8.5px/1 var(--font-mono);
   letter-spacing: 0.03em;
   white-space: nowrap;
+}
+
+.md-type-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: -0.12em;
+  border-radius: 1px;
+  background: var(--th-accent);
+  box-shadow: 0 0 8px rgba(var(--th-accent-rgb), 0.5);
+  animation: ps-caret 1s steps(2, start) infinite;
 }

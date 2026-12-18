@@ -6,12 +6,14 @@ import {
   type PauseMode,
   type Slide,
   type TerminalSlide,
+  type TextSlide,
 } from './types';
 import { PAUSE_MODE_LABEL, clampTypingSpeed } from './types';
 import { DEFAULT_ANIMATION_DEFAULTS } from './types';
 import { computeFileDiff, splitLines, type FileDiff } from './diff';
 import { detectFunctions, findEnclosingFunction, functionKey } from './functions';
 import { parseGeneratedPaths } from './tree';
+import { markdownUnits } from './markdownBlocks';
 
 export interface DisplayLine {
   id: string;
@@ -53,6 +55,8 @@ export interface CommitSnapshot {
   fileStatuses: CommitFilePhase[];
   treePaths: string[];
   cursorLineId: string | null;
+  /** Caret position in Unicode code points on cursorLineId (null = no caret). */
+  cursorIndex: number | null;
   /** Current changed line to spotlight, scroll to and zoom into. */
   focusLineId: string | null;
   /** Short-lived file lifecycle card: created / deleting / renaming. */
@@ -70,11 +74,17 @@ export interface TerminalSnapshot {
   generatedCount: number;
 }
 
+export interface TextSnapshot {
+  kind: 'text';
+  /** Visible Unicode code points per Markdown reveal unit (missing = full). */
+  visibleChars: Record<string, number>;
+}
+
 export interface StaticSnapshot {
   kind: 'static';
 }
 
-export type SlideSnapshot = CommitSnapshot | TerminalSnapshot | StaticSnapshot;
+export type SlideSnapshot = CommitSnapshot | TerminalSnapshot | TextSnapshot | StaticSnapshot;
 export type SlidePhase = 'ready' | 'playing' | 'paused' | 'waiting' | 'done';
 
 export type CommitAction =
@@ -85,7 +95,7 @@ export type CommitAction =
   | { type: 'insert-line'; index: number; lineId: string }
   | { type: 'type-char'; lineId: string; char: string; at?: number }
   | { type: 'delete-char'; lineId: string; at?: number }
-  | { type: 'begin-line-edit'; lineId: string }
+  | { type: 'begin-line-edit'; lineId: string; column?: number }
   | { type: 'finish-line-edit'; fromId: string; toId: string; kind: 'inserted' }
   | { type: 'complete-file'; index: number }
   | { type: 'file-event'; index: number; kind: FileEventKind }
@@ -101,10 +111,12 @@ export type TerminalAction =
   | { type: 'terminal-output-set'; count: number }
   | { type: 'terminal-generated-set'; count: number };
 
-export type ProgramAction = CommitAction | TerminalAction;
+export type TextAction = { type: 'text-reveal-set'; unitId: string; count: number };
+
+export type ProgramAction = CommitAction | TerminalAction | TextAction;
 
 /** What caused a Space gate. Pause modes are user-selectable; transitions are built in. */
-export type GateKind = PauseMode | 'switch' | 'lifecycle';
+export type GateKind = PauseMode | 'switch' | 'lifecycle' | 'text';
 
 export interface ProgramStep {
   /** Milliseconds at 1x speed. May be zero for immediate state changes. */
@@ -210,6 +222,7 @@ export function initialCommitSnapshot(slide: CommitSlide): CommitSnapshot {
       fileStatuses: [],
       treePaths: [...slide.treeAfter],
       cursorLineId: null,
+      cursorIndex: null,
       focusLineId: null,
       fileEvent: null,
       focusHunk: null,
@@ -225,6 +238,7 @@ export function initialCommitSnapshot(slide: CommitSlide): CommitSnapshot {
     fileStatuses: files.map((_, i) => (i === 0 ? 'editing' : 'pending')),
     treePaths: tree,
     cursorLineId: null,
+    cursorIndex: null,
     focusLineId: null,
     fileEvent: null,
     focusHunk: null,
@@ -244,6 +258,7 @@ export function finalCommitSnapshot(slide: CommitSlide): CommitSnapshot {
     fileStatuses: files.map(() => 'done'),
     treePaths: [...slide.treeAfter],
     cursorLineId: null,
+    cursorIndex: null,
     focusLineId: null,
     fileEvent: null,
     focusHunk: null,
@@ -266,6 +281,7 @@ function applyCommitAction(slide: CommitSlide, state: CommitSnapshot, action: Co
         fileStatuses: statuses,
         treePaths: state.treePaths,
         cursorLineId: null,
+        cursorIndex: null,
         focusLineId: null,
         fileEvent: null,
         focusHunk: null,
@@ -276,59 +292,81 @@ function applyCommitAction(slide: CommitSlide, state: CommitSnapshot, action: Co
       };
     }
     case 'instant-file':
-      return { ...state, lines: action.lines, cursorLineId: null, focusLineId: null, focusHunk: null };
+      return { ...state, lines: action.lines, cursorLineId: null, cursorIndex: null, focusLineId: null, focusHunk: null };
     case 'mark-remove': {
       const lines = state.lines.slice();
       for (let i = action.index; i < action.index + action.count && i < lines.length; i++) {
         lines[i] = { ...lines[i], kind: 'removing' };
       }
-      return { ...state, lines, cursorLineId: null, focusLineId: lines[action.index]?.id ?? null };
+      return { ...state, lines, cursorLineId: null, cursorIndex: null, focusLineId: lines[action.index]?.id ?? null };
     }
     case 'remove-lines': {
       const lines = state.lines.slice();
       lines.splice(action.index, action.count);
       const nextIndex = Math.min(action.index, lines.length - 1);
-      return { ...state, lines, cursorLineId: null, focusLineId: nextIndex >= 0 ? lines[nextIndex]?.id ?? null : null };
+      return {
+        ...state,
+        lines,
+        cursorLineId: null,
+        cursorIndex: null,
+        focusLineId: nextIndex >= 0 ? lines[nextIndex]?.id ?? null : null,
+      };
     }
     case 'insert-line': {
       const lines = state.lines.slice();
       lines.splice(action.index, 0, { id: action.lineId, text: '', kind: 'inserted' });
-      return { ...state, lines, cursorLineId: action.lineId, focusLineId: action.lineId };
+      return { ...state, lines, cursorLineId: action.lineId, cursorIndex: 0, focusLineId: action.lineId };
     }
     case 'type-char': {
       const lines = state.lines.slice();
       const at = lines.findIndex((l) => l.id === action.lineId);
+      let cursorIndex = state.cursorIndex;
       if (at >= 0) {
         if (action.at === undefined) {
           lines[at] = { ...lines[at], text: lines[at].text + action.char };
+          cursorIndex = Array.from(lines[at].text).length;
         } else {
           const chars = Array.from(lines[at].text);
-          chars.splice(Math.max(0, Math.min(chars.length, action.at)), 0, action.char);
+          const insertAt = Math.max(0, Math.min(chars.length, action.at));
+          chars.splice(insertAt, 0, action.char);
           lines[at] = { ...lines[at], text: chars.join('') };
+          cursorIndex = insertAt + Array.from(action.char).length;
         }
       }
-      return { ...state, lines, cursorLineId: action.lineId, focusLineId: action.lineId };
+      return { ...state, lines, cursorLineId: action.lineId, cursorIndex, focusLineId: action.lineId };
     }
     case 'delete-char': {
       const lines = state.lines.slice();
       const at = lines.findIndex((l) => l.id === action.lineId);
+      let cursorIndex = state.cursorIndex;
       if (at >= 0) {
         const chars = Array.from(lines[at].text);
         const index = action.at === undefined ? chars.length - 1 : action.at;
         if (index >= 0 && index < chars.length) {
           chars.splice(index, 1);
           lines[at] = { ...lines[at], text: chars.join('') };
+          cursorIndex = Math.min(index, chars.length);
+        } else {
+          cursorIndex = Math.max(0, Math.min(chars.length, index));
         }
       }
-      return { ...state, lines, cursorLineId: action.lineId, focusLineId: action.lineId };
+      return { ...state, lines, cursorLineId: action.lineId, cursorIndex, focusLineId: action.lineId };
     }
-    case 'begin-line-edit':
+    case 'begin-line-edit': {
+      const editingLine = state.lines.find((line) => line.id === action.lineId);
       return {
         ...state,
         lines: state.lines.map((line) => (line.id === action.lineId ? { ...line, kind: 'editing' } : line)),
         cursorLineId: action.lineId,
+        cursorIndex:
+          typeof action.column === 'number'
+            ? action.column
+            : editingLine
+              ? Array.from(editingLine.text).length
+              : 0,
         focusLineId: action.lineId,
       };
+    }
     case 'finish-line-edit':
       return {
         ...state,
@@ -336,6 +374,7 @@ function applyCommitAction(slide: CommitSlide, state: CommitSnapshot, action: Co
           line.id === action.fromId ? { ...line, id: action.toId, kind: action.kind } : line,
         ),
         cursorLineId: action.toId,
+        cursorIndex: state.cursorIndex,
         focusLineId: action.toId,
       };
     case 'complete-file': {
@@ -354,6 +393,7 @@ function applyCommitAction(slide: CommitSlide, state: CommitSnapshot, action: Co
         fileStatuses: statuses,
         treePaths: tree,
         cursorLineId: null,
+        cursorIndex: null,
         focusLineId: null,
         fileEvent: null,
         focusHunk: null,
@@ -370,9 +410,9 @@ function applyCommitAction(slide: CommitSlide, state: CommitSnapshot, action: Co
     case 'clear-file-event':
       return { ...state, fileEvent: null };
     case 'focus-hunk':
-      return { ...state, focusHunk: action.hunk, focusLineId: null, cursorLineId: null };
+      return { ...state, focusHunk: action.hunk, focusLineId: null, cursorLineId: null, cursorIndex: null };
     case 'clear-focus-hunk':
-      return { ...state, focusHunk: null, focusLineId: null, cursorLineId: null };
+      return { ...state, focusHunk: null, focusLineId: null, cursorLineId: null, cursorIndex: null };
     case 'clear-file-switch':
       return { ...state, fileSwitch: null };
     case 'finish-slide':
@@ -381,6 +421,7 @@ function applyCommitAction(slide: CommitSlide, state: CommitSnapshot, action: Co
         fileStatuses: state.fileStatuses.map(() => 'done'),
         treePaths: [...slide.treeAfter],
         cursorLineId: null,
+        cursorIndex: null,
         focusLineId: null,
         fileEvent: null,
         focusHunk: null,
@@ -412,6 +453,15 @@ export function applyProgramAction(
   }
   if (slide.kind === 'terminal' && snapshot.kind === 'terminal') {
     return applyTerminalAction(snapshot, action as TerminalAction);
+  }
+  if (slide.kind === 'text' && snapshot.kind === 'text' && action.type === 'text-reveal-set') {
+    return {
+      kind: 'text',
+      visibleChars: {
+        ...snapshot.visibleChars,
+        [action.unitId]: Math.max(0, action.count),
+      },
+    };
   }
   return snapshot;
 }
@@ -610,7 +660,7 @@ export function buildCommitProgram(
             const plan = planLineMorph(block.deleted[li], block.inserted[li]);
             steps.push({
               duration: 0,
-              action: { type: 'begin-line-edit', lineId: oldLineId },
+              action: { type: 'begin-line-edit', lineId: oldLineId, column: plan.prefix },
               label: '比较新旧行，原地修改',
             });
             for (let k = plan.oldMiddle.length - 1; k >= 0; k--) {
@@ -804,12 +854,68 @@ export function buildTerminalProgram(
   };
 }
 
+export function buildTextProgram(
+  slide: TextSlide,
+  defaults: AnimationDefaults = DEFAULT_ANIMATION_DEFAULTS,
+): SlideProgram {
+  const units = markdownUnits(slide.markdown);
+  const revealIds = new Set(slide.revealOnSpace ?? []);
+  const initialChars: Record<string, number> = {};
+  const finalChars: Record<string, number> = {};
+  for (const unit of units) {
+    finalChars[unit.id] = unit.chars;
+    initialChars[unit.id] = revealIds.has(unit.id) ? 0 : unit.chars;
+  }
+  const initial: TextSnapshot = { kind: 'text', visibleChars: initialChars };
+  const final: TextSnapshot = { kind: 'text', visibleChars: finalChars };
+  const steps: ProgramStep[] = [];
+  const effect = slide.revealEffect === 'instant' ? 'instant' : 'typing';
+  const charMs = 1000 / Math.max(2, resolveTypingSpeed({ typingSpeed: null }, defaults));
+  let gatedIndex = 0;
+  for (const unit of units) {
+    if (!revealIds.has(unit.id) || unit.chars === 0) continue;
+    gatedIndex++;
+    const waitLabel = `文本第 ${gatedIndex} 项 · ${unit.label}`;
+    steps.push({
+      duration: 0,
+      waitForUser: true,
+      waitKind: 'text',
+      waitLabel,
+      label: `等待确认 · ${waitLabel}`,
+    });
+    if (effect === 'instant') {
+      steps.push({
+        duration: 0,
+        action: { type: 'text-reveal-set', unitId: unit.id, count: unit.chars },
+        label: `显示：${unit.label}`,
+      });
+    } else {
+      for (let count = 1; count <= unit.chars; count++) {
+        steps.push({
+          duration: charMs,
+          action: { type: 'text-reveal-set', unitId: unit.id, count },
+          label: `逐字显示：${unit.label}`,
+        });
+      }
+    }
+  }
+  return {
+    slideId: slide.id,
+    kind: 'text',
+    steps,
+    totalMs: steps.reduce((sum, step) => sum + step.duration, 0),
+    initial,
+    final,
+  };
+}
+
 export function buildSlideProgram(
   slide: Slide,
   defaults: AnimationDefaults = DEFAULT_ANIMATION_DEFAULTS,
 ): SlideProgram {
   if (slide.kind === 'commit') return buildCommitProgram(slide, defaults);
   if (slide.kind === 'terminal') return buildTerminalProgram(slide, defaults);
+  if (slide.kind === 'text') return buildTextProgram(slide, defaults);
   const snapshot: StaticSnapshot = { kind: 'static' };
   return {
     slideId: slide.id,
@@ -837,6 +943,7 @@ export function getStaticSnapshot(slide: Slide, selectedFileIndex = 0): SlideSna
       fileStatuses: files.map(() => 'done'),
       treePaths: [...slide.treeAfter],
       cursorLineId: null,
+      cursorIndex: null,
       focusLineId: null,
       fileEvent: null,
       focusHunk: null,
@@ -850,6 +957,11 @@ export function getStaticSnapshot(slide: Slide, selectedFileIndex = 0): SlideSna
       outputCount: splitOutputLines(slide.output).length,
       generatedCount: parseGeneratedPaths(slide.generatedFiles).length,
     };
+  }
+  if (slide.kind === 'text') {
+    const visibleChars: Record<string, number> = {};
+    for (const unit of markdownUnits(slide.markdown)) visibleChars[unit.id] = unit.chars;
+    return { kind: 'text', visibleChars };
   }
   return { kind: 'static' };
 }

@@ -170,6 +170,7 @@ export function CenterStage({
             theme={project.theme}
             appearance={project.appearance}
             defaults={project.defaults}
+            fonts={project.fonts}
           />
         </StageFrame>
       </div>

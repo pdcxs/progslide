@@ -1,4 +1,5 @@
 import { Fragment, type ReactNode } from 'react';
+import { markdownPlainText, parseMarkdownBlocks, type MarkdownBlock } from './markdownBlocks';
 
 function safeHref(href: string): string | null {
   const trimmed = href.trim();
@@ -56,124 +57,167 @@ function inline(text: string, keyPrefix = 'i'): ReactNode[] {
   return out;
 }
 
-function isBlockStart(line: string): boolean {
-  return (
-    /^\s*```/.test(line) ||
-    /^#{1,4}\s+/.test(line) ||
-    /^\s*>\s?/.test(line) ||
-    /^\s*[-*+]\s+/.test(line) ||
-    /^\s*\d+[.)]\s+/.test(line) ||
-    /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)
-  );
+export type VisibleTextUnits = Record<string, number>;
+
+function countFor(visible: VisibleTextUnits | undefined, id: string, total: number): number {
+  if (!visible) return total;
+  const count = visible[id];
+  if (count === undefined) return total;
+  return Math.max(0, Math.min(total, count));
 }
 
-/**
- * A deliberately small, safe Markdown subset for presentation text.
- * Everything is rendered as React nodes; raw HTML is never interpreted.
- */
-export function renderMarkdown(source: string): ReactNode[] {
-  const lines = source.replace(/\r\n?/g, '\n').split('\n');
+function sliceChars(text: string, count: number): string {
+  return Array.from(text).slice(0, count).join('');
+}
+
+function renderMarkdownBlocks(blocks: MarkdownBlock[], visible?: VisibleTextUnits): ReactNode[] {
   const out: ReactNode[] = [];
-  let i = 0;
-  let key = 0;
-  while (i < lines.length) {
-    const line = lines[i];
-    if (!line.trim()) {
-      i++;
-      continue;
+  blocks.forEach((block, blockIndex) => {
+    if (block.type === 'hr') {
+      out.push(<hr className="md-hr" key={block.id} />);
+      return;
     }
-    if (/^\s*```/.test(line)) {
-      const lang = line.trim().replace(/^```/, '').trim();
-      const body: string[] = [];
-      i++;
-      while (i < lines.length && !/^\s*```/.test(lines[i])) {
-        body.push(lines[i]);
-        i++;
+    if (block.type === 'list') {
+      const visibleItems: ReactNode[] = [];
+      block.items.forEach((item, idx) => {
+        const plain = markdownPlainText(item.text);
+        const total = Array.from(plain).length;
+        const count = countFor(visible, item.id, total);
+        if (count <= 0) return;
+        const full = count >= total;
+        visibleItems.push(
+          <li key={item.id} value={block.ordered ? idx + 1 : undefined}>
+            {full ? (
+              inline(item.text, `li${blockIndex}-${idx}`)
+            ) : (
+              <>
+                {sliceChars(plain, count)}
+                <span className="md-type-caret" aria-hidden="true" />
+              </>
+            )}
+          </li>,
+        );
+      });
+      if (visibleItems.length === 0) return;
+      if (block.ordered) {
+        out.push(
+          <ol className="md-list md-ordered" key={block.id}>
+            {visibleItems}
+          </ol>,
+        );
+      } else {
+        out.push(
+          <ul className="md-list" key={block.id}>
+            {visibleItems}
+          </ul>,
+        );
       }
-      if (i < lines.length) i++;
+      return;
+    }
+    if (block.type === 'code') {
+      const plain = block.text;
+      const total = Array.from(plain).length;
+      const count = countFor(visible, block.id, total);
+      if (count <= 0) return;
+      const full = count >= total;
       out.push(
-        <pre className="md-code-block" key={`b-${key++}`} data-lang={lang || undefined}>
-          <code>{body.join('\n')}</code>
+        <pre className="md-code-block" key={block.id} data-lang={block.lang || undefined}>
+          <code>
+            {full ? plain : sliceChars(plain, count)}
+            {!full && <span className="md-type-caret" aria-hidden="true" />}
+          </code>
         </pre>,
       );
-      continue;
+      return;
     }
-    const heading = /^(#{1,4})\s+(.*)$/.exec(line);
-    if (heading) {
-      const level = Math.min(4, heading[1].length);
-      const content = inline(heading[2], `h${key}`);
-      const Tag = (`h${level}` as 'h1' | 'h2' | 'h3' | 'h4');
-      out.push(
-        <Tag className={`md-h md-h${level}`} key={`b-${key++}`}>
-          {content}
-        </Tag>,
-      );
-      i++;
-      continue;
-    }
-    if (/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
-      out.push(<hr className="md-hr" key={`b-${key++}`} />);
-      i++;
-      continue;
-    }
-    if (/^\s*>\s?/.test(line)) {
-      const body: string[] = [];
-      while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
-        body.push(lines[i].replace(/^\s*>\s?/, ''));
-        i++;
+    if (block.type === 'quote') {
+      const plain = block.raw
+        .split('\n')
+        .map((line) => markdownPlainText(line.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '')))
+        .join('\n');
+      const total = Array.from(plain).length;
+      const count = countFor(visible, block.id, total);
+      if (count <= 0) return;
+      if (count >= total) {
+        out.push(
+          <blockquote className="md-quote" key={block.id}>
+            {renderMarkdownBlocks(parseMarkdownBlocks(block.raw))}
+          </blockquote>,
+        );
+      } else {
+        out.push(
+          <blockquote className="md-quote md-typing" key={block.id}>
+            {sliceChars(plain, count)}
+            <span className="md-type-caret" aria-hidden="true" />
+          </blockquote>,
+        );
       }
-      out.push(
-        <blockquote className="md-quote" key={`b-${key++}`}>
-          {renderMarkdown(body.join('\n'))}
-        </blockquote>,
-      );
-      continue;
+      return;
     }
-    if (/^\s*[-*+]\s+/.test(line)) {
-      const items: string[] = [];
-      while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
-        items.push(lines[i].replace(/^\s*[-*+]\s+/, ''));
-        i++;
+    if (block.type === 'heading') {
+      const plain = markdownPlainText(block.text);
+      const total = Array.from(plain).length;
+      const count = countFor(visible, block.id, total);
+      if (count <= 0) return;
+      if (count >= total) {
+        out.push(renderHeading(block, blockIndex));
+      } else {
+        const level = Math.min(4, block.level);
+        const Tag = (`h${level}` as 'h1' | 'h2' | 'h3' | 'h4');
+        out.push(
+          <Tag className={`md-h md-h${level} md-typing`} key={block.id}>
+            {sliceChars(plain, count)}
+            <span className="md-type-caret" aria-hidden="true" />
+          </Tag>,
+        );
       }
+      return;
+    }
+    // paragraph
+    const plain = markdownPlainText(block.text);
+    const total = Array.from(plain).length;
+    const count = countFor(visible, block.id, total);
+    if (count <= 0) return;
+    if (count >= total) {
       out.push(
-        <ul className="md-list" key={`b-${key++}`}>
-          {items.map((item, idx) => (
-            <li key={idx}>{inline(item, `ul${key}-${idx}`)}</li>
-          ))}
-        </ul>,
+        <p className="md-p" key={block.id}>
+          {inline(block.text, `p${blockIndex}`)}
+        </p>,
       );
-      continue;
-    }
-    if (/^\s*\d+[.)]\s+/.test(line)) {
-      const items: string[] = [];
-      while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
-        items.push(lines[i].replace(/^\s*\d+[.)]\s+/, ''));
-        i++;
-      }
+    } else {
       out.push(
-        <ol className="md-list md-ordered" key={`b-${key++}`}>
-          {items.map((item, idx) => (
-            <li key={idx}>{inline(item, `ol${key}-${idx}`)}</li>
-          ))}
-        </ol>,
+        <p className="md-p md-typing" key={block.id}>
+          {sliceChars(plain, count)}
+          <span className="md-type-caret" aria-hidden="true" />
+        </p>,
       );
-      continue;
     }
-    const paragraph: string[] = [line];
-    i++;
-    while (i < lines.length && lines[i].trim() && !isBlockStart(lines[i])) {
-      paragraph.push(lines[i]);
-      i++;
-    }
-    out.push(
-      <p className="md-p" key={`b-${key++}`}>
-        {inline(paragraph.join('\n'), `p${key}`)}
-      </p>,
-    );
-  }
+  });
   return out;
 }
 
-export function MarkdownView({ source, className = '' }: { source: string; className?: string }) {
-  return <div className={`md-body ${className}`}>{renderMarkdown(source)}</div>;
+function renderHeading(block: Extract<MarkdownBlock, { type: 'heading' }>, blockIndex: number): ReactNode {
+  const level = Math.min(4, block.level);
+  const Tag = (`h${level}` as 'h1' | 'h2' | 'h3' | 'h4');
+  return (
+    <Tag className={`md-h md-h${level}`} key={block.id}>
+      {inline(block.text, `h${blockIndex}`)}
+    </Tag>
+  );
+}
+
+export function renderMarkdown(source: string, visible?: VisibleTextUnits): ReactNode[] {
+  return renderMarkdownBlocks(parseMarkdownBlocks(source), visible);
+}
+
+export function MarkdownView({
+  source,
+  className = '',
+  visibleChars,
+}: {
+  source: string;
+  className?: string;
+  visibleChars?: VisibleTextUnits;
+}) {
+  return <div className={`md-body ${className}`}>{renderMarkdown(source, visibleChars)}</div>;
 }

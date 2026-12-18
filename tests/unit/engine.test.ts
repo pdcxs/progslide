@@ -9,6 +9,7 @@ import {
   buildCommitProgram,
   buildSlideProgram,
   buildTerminalProgram,
+  buildTextProgram,
   getStaticSnapshot,
   planLineMorph,
   resolveFileMode,
@@ -19,7 +20,9 @@ import {
   type FocusHunk,
   type SlideSnapshot,
   type TerminalSnapshot,
+  type TextSnapshot,
 } from '../../src/shared/program';
+import { markdownUnits } from '../../src/shared/markdownBlocks';
 
 function file(partial: Partial<CommitFile> & Pick<CommitFile, 'path' | 'oldContent' | 'newContent'>): CommitFile {
   return {
@@ -512,15 +515,31 @@ describe('commit program', () => {
 
     let snap = program.initial as CommitSnapshot;
     const texts: string[] = [];
+    let afterInsertedChar: CommitSnapshot | null = null;
+    let afterFinishedEdit: CommitSnapshot | null = null;
     for (const step of program.steps) {
       if (!step.action) continue;
       snap = applyProgramAction(rename, snap, step.action) as CommitSnapshot;
       if (snap.lines[0]) texts.push(snap.lines[0].text);
+      if (step.action.type === 'type-char' && step.action.at === 3) {
+        afterInsertedChar = { ...snap, lines: snap.lines.map((line) => ({ ...line })) };
+      }
+      if (step.action.type === 'finish-line-edit') {
+        afterFinishedEdit = { ...snap, lines: snap.lines.map((line) => ({ ...line })) };
+      }
     }
     expect(texts[0]).toBe('word');
     expect(texts).toContain('world');
     expect(texts.every((text) => text === 'word' || text === 'world')).toBe(true);
+    // The caret sits after the inserted "l" (before the final "d"), not at line end.
+    expect(afterInsertedChar?.lines[0].text).toBe('world');
+    expect(afterInsertedChar?.cursorLineId).toBe('o0');
+    expect(afterInsertedChar?.cursorIndex).toBe(4);
     expect(snap.lines[0]).toMatchObject({ id: 'n0', text: 'world', kind: 'inserted' });
+    expect(afterFinishedEdit?.cursorLineId).toBe('n0');
+    expect(afterFinishedEdit?.cursorIndex).toBe(4);
+    expect(snap.cursorLineId).toBeNull();
+    expect(snap.cursorIndex).toBeNull();
     expect(normalized(snap)).toEqual(normalized(program.final));
   });
 
@@ -550,6 +569,20 @@ describe('commit program', () => {
     expect(lastCharDelete).toBeGreaterThan(-1);
     expect(removeLineAfterChars).toBeGreaterThan(lastCharDelete);
     expect(normalized(runWithDefaults(variant, removing).snapshot)).toEqual(normalized(typedDelete.final));
+    let deleteSnap = typedDelete.initial as CommitSnapshot;
+    const deleteCursors: number[] = [];
+    for (const step of typedDelete.steps) {
+      if (!step.action) continue;
+      deleteSnap = applyProgramAction(variant, deleteSnap, step.action) as CommitSnapshot;
+      if (step.action.type === 'delete-char') {
+        expect(deleteSnap.cursorLineId).toBe('o1');
+        deleteCursors.push(deleteSnap.cursorIndex ?? -1);
+      }
+    }
+    // Backspace caret walks left from position 8 to 0 instead of sticking at line end.
+    expect(deleteCursors[0]).toBe(8);
+    expect(deleteCursors[deleteCursors.length - 1]).toBe(0);
+    expect(deleteCursors.every((value, i) => i === 0 || value === deleteCursors[i - 1] - 1)).toBe(true);
 
     const blockDelete = buildCommitProgram(variant);
     const blockActions = blockDelete.steps.flatMap((s) => (s.action ? [s.action] : []));
@@ -994,7 +1027,7 @@ describe('terminal program', () => {
     expect(snap).toEqual(program.final);
   });
 
-  it('text and canvas slides only have an entrance animation and zero timeline steps', () => {
+  it('plain text and canvas slides still show all content with zero timeline steps', () => {
     const textSlide: Slide = {
       id: 'text1',
       kind: 'text',
@@ -1006,6 +1039,79 @@ describe('terminal program', () => {
     const program = buildSlideProgram(textSlide);
     expect(program.steps).toEqual([]);
     expect(program.totalMs).toBe(0);
-    expect(program.initial).toEqual({ kind: 'static' });
+    expect(program.initial).toEqual({ kind: 'text', visibleChars: { b0: 5 } });
+    expect(getStaticSnapshot(textSlide)).toEqual(program.final);
+    const canvas: Slide = {
+      id: 'canvas1',
+      kind: 'canvas',
+      animation: 'fade',
+      title: 'Canvas',
+      html: '<div>ok</div>',
+    };
+    expect(buildSlideProgram(canvas).initial).toEqual({ kind: 'static' });
+  });
+
+  it('gates only selected text units and types or instantly reveals each one', () => {
+    const source = [
+      '# Demo',
+      'Intro paragraph',
+      '- first **bullet**',
+      '- second bullet',
+      '1. ordered one',
+      '2. ordered two',
+    ].join('\n');
+    const units = markdownUnits(source);
+    expect(units.map((u) => u.id)).toEqual(['b0', 'b1', 'b2-i0', 'b2-i1', 'b3-i0', 'b3-i1']);
+    expect(units.map((u) => u.kind)).toEqual(['heading', 'paragraph', 'list-item', 'list-item', 'list-item', 'list-item']);
+    expect(units[2].text).toBe('first bullet');
+    const base = {
+      id: 'text-reveal',
+      kind: 'text' as const,
+      animation: 'fade' as const,
+      startOnSpace: true,
+      title: 'Demo',
+      markdown: source,
+      layout: 'content' as const,
+      revealOnSpace: ['b2-i0', 'b3-i1'],
+      revealEffect: 'typing' as const,
+    };
+    const defaults: AnimationDefaults = { ...DEFAULT_ANIMATION_DEFAULTS, typingSpeed: 60 };
+    const program = buildTextProgram(base, defaults);
+    const typedUnits = units.filter((u) => base.revealOnSpace.includes(u.id));
+    const gates = program.steps.filter((s) => s.waitForUser);
+    expect(gates).toHaveLength(2);
+    expect(gates.every((s) => s.waitKind === 'text')).toBe(true);
+    expect(gates[0].waitLabel).toMatch(/文本第 1 项/);
+    expect(gates[1].waitLabel).toMatch(/文本第 2 项/);
+    const typedActions = program.steps.filter((s) => s.action?.type === 'text-reveal-set');
+    expect(typedActions).toHaveLength(typedUnits[0].chars + typedUnits[1].chars);
+    expect(program.totalMs).toBeCloseTo((typedUnits[0].chars + typedUnits[1].chars) * (1000 / 60));
+    // Unselected heading / paragraph / list items are visible immediately.
+    expect(program.initial).toEqual({
+      kind: 'text',
+      visibleChars: {
+        b0: units[0].chars,
+        b1: units[1].chars,
+        'b2-i0': 0,
+        'b2-i1': units[3].chars,
+        'b3-i0': units[4].chars,
+        'b3-i1': 0,
+      },
+    });
+    let snap = program.initial as TextSnapshot;
+    for (const step of program.steps) {
+      if (step.action) snap = applyProgramAction(base, snap, step.action) as TextSnapshot;
+    }
+    expect(snap).toEqual(program.final);
+    expect(Object.values(snap.visibleChars)).toEqual(units.map((u) => u.chars));
+
+    const instant = buildTextProgram({ ...base, revealEffect: 'instant' }, defaults);
+    expect(instant.totalMs).toBe(0);
+    expect(instant.steps.filter((s) => s.waitForUser)).toHaveLength(2);
+    const instantActions = instant.steps.flatMap((s) => (s.action ? [s.action] : []));
+    expect(instantActions).toEqual([
+      { type: 'text-reveal-set', unitId: 'b2-i0', count: units[2].chars },
+      { type: 'text-reveal-set', unitId: 'b3-i1', count: units[5].chars },
+    ]);
   });
 });

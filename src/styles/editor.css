@@ -4088,3 +4088,48 @@
     display: none;
   }
 }
+
+.commit-details-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+}
+
+.commit-details-actions button {
+  padding: 2px 5px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: #91aca4;
+  font-size: 9.5px;
+  cursor: pointer;
+}
+
+.commit-details-actions button:hover {
+  border-color: rgba(171, 202, 190, 0.16);
+  background: rgba(255, 255, 255, 0.04);
+  color: #e2f0e9;
+}
+
+.commit-detail-toggles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px 10px;
+  margin: 7px 0 12px;
+}
+
+.commit-detail-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid rgba(171, 202, 190, 0.085);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.016);
+  color: #9db6ae;
+  font-size: 10px;
+  white-space: nowrap;
+}

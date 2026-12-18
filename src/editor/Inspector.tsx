@@ -14,6 +14,7 @@ import type {
   AnimationDefaults,
   CanvasSlide,
   CommitFile,
+  CommitMetaDisplay,
   CommitSlide,
   DeleteMode,
   EntranceAnimation,
@@ -24,7 +25,14 @@ import type {
   TextSlide,
   TypingMode,
 } from '../shared/types';
-import { DELETE_MODE_LABEL, ENTRANCE_LABEL, PAUSE_MODE_LABEL, SLIDE_KIND_LABEL } from '../shared/types';
+import {
+  DELETE_MODE_LABEL,
+  ENTRANCE_LABEL,
+  PAUSE_MODE_LABEL,
+  SLIDE_KIND_LABEL,
+  clampTypingSpeed,
+  resolveCommitMetaDisplay,
+} from '../shared/types';
 import { baseName } from '../shared/program';
 import { CANVAS_TEMPLATES } from '../shared/canvasTemplates';
 import { ENTRANCE_OPTIONS, fileStatusLabel } from '../shared/defaults';
@@ -63,6 +71,18 @@ const FILE_MODE_LABEL: Record<FileTypingMode, string> = {
   typing: '逐字',
   instant: '整块',
 };
+
+const COMMIT_META_TOGGLES: Array<{
+  key: 'showAuthor' | 'showDate' | 'showFileCount' | 'showHash' | 'showPacing';
+  label: string;
+  ariaLabel: string;
+}> = [
+  { key: 'showAuthor', label: '作者与头像', ariaLabel: '显示作者与头像' },
+  { key: 'showDate', label: '日期', ariaLabel: '显示日期' },
+  { key: 'showFileCount', label: '文件数量', ariaLabel: '显示文件数量' },
+  { key: 'showHash', label: '提交哈希', ariaLabel: '显示提交哈希' },
+  { key: 'showPacing', label: '断点提示', ariaLabel: '显示断点提示' },
+];
 
 export interface InspectorProps {
   slide: Slide;
@@ -273,8 +293,8 @@ function DefaultsControls({
       <RangeControl
         label="统一打字速度"
         value={defaults.typingSpeed}
-        min={10}
-        max={220}
+        min={5}
+        max={60}
         step={1}
         onChange={(value) => onDefaultsChange({ typingSpeed: value })}
         display={`${defaults.typingSpeed} 字符/秒`}
@@ -372,7 +392,10 @@ function CommitFields({
   onSkipCommit: () => void;
 }) {
   const patch = (next: Partial<CommitSlide>) => onChange({ ...slide, ...next });
-  const effectiveSpeed = slide.typingSpeed ?? defaults.typingSpeed;
+  const metaDisplay = resolveCommitMetaDisplay(slide);
+  const patchMeta = (next: Partial<CommitMetaDisplay>) =>
+    patch({ metaDisplay: { ...metaDisplay, ...next } });
+  const effectiveSpeed = clampTypingSpeed(slide.typingSpeed ?? defaults.typingSpeed);
   const effectiveZoom = slide.zoomScale ?? defaults.zoomScale;
   const zoomPercent = Math.round(effectiveZoom * 100);
   const effectiveDeleteSpeed = slide.deleteSpeed ?? defaults.deleteSpeed;
@@ -434,6 +457,63 @@ function CommitFields({
         </div>
       </section>
 
+      <section className="panel-section commit-details-section" aria-label="提交详情显示设置">
+        <div className="section-title-row">
+          <div className="section-title">提交详情</div>
+          <div className="commit-details-actions">
+            <button
+              type="button"
+              onClick={() =>
+                patchMeta({ showAuthor: true, showDate: true, showFileCount: true, showHash: true, showPacing: true })
+              }
+            >
+              全部显示
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                patchMeta({
+                  showAuthor: false,
+                  showDate: false,
+                  showFileCount: false,
+                  showHash: false,
+                  showPacing: false,
+                  customText: '',
+                })
+              }
+            >
+              全部隐藏
+            </button>
+          </div>
+        </div>
+        <p className="field-help">选择这一页在幻灯片上显示哪些提交信息；可以只留一部分，也可以全部隐藏后只显示自定义内容。</p>
+        <div className="commit-detail-toggles">
+          {COMMIT_META_TOGGLES.map((item) => (
+            <div className="commit-detail-toggle" key={item.key}>
+              <span>{item.label}</span>
+              <Toggle
+                checked={metaDisplay[item.key]}
+                onChange={(checked) => patchMeta({ [item.key]: checked } as Partial<CommitMetaDisplay>)}
+                ariaLabel={item.ariaLabel}
+              />
+            </div>
+          ))}
+        </div>
+        <Field
+          label="自定义内容"
+          hint="追加在详情末尾。关闭全部内置项并清空这里后，整个详情行（包括顶部的提交哈希）都会隐藏。"
+        >
+          <input
+            className="ps-input"
+            value={metaDisplay.customText}
+            onChange={(e) => patchMeta({ customText: e.target.value })}
+            placeholder="例如：本次讲解重点：令牌补充顺序"
+            aria-label="提交详情自定义内容"
+            maxLength={160}
+          />
+        </Field>
+      </section>
+
       <section className="panel-section">
         <div className="section-title">动画节奏</div>
         <Field label="录入方式">
@@ -452,8 +532,8 @@ function CommitFields({
         <OverrideRange
           label="录入速度"
           value={effectiveSpeed}
-          min={10}
-          max={220}
+          min={5}
+          max={60}
           step={1}
           onChange={(value) => patch({ typingSpeed: value })}
           display={`${effectiveSpeed} 字符/秒`}
@@ -677,7 +757,7 @@ function TerminalFields({
   onChange: (next: Slide) => void;
 }) {
   const patch = (next: Partial<TerminalSlide>) => onChange({ ...slide, ...next });
-  const effectiveSpeed = slide.typingSpeed ?? defaults.typingSpeed;
+  const effectiveSpeed = clampTypingSpeed(slide.typingSpeed ?? defaults.typingSpeed);
   return (
     <>
       <section className="panel-section">
@@ -762,8 +842,8 @@ function TerminalFields({
         <OverrideRange
           label="键入速度"
           value={effectiveSpeed}
-          min={10}
-          max={220}
+          min={5}
+          max={60}
           step={1}
           onChange={(value) => patch({ typingSpeed: value })}
           display={`${effectiveSpeed} 字符/秒`}

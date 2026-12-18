@@ -269,6 +269,8 @@ try {
   await page.locator('.btn-animation-settings').click();
   await page.waitForSelector('.animation-settings-dialog');
   assert.equal(await page.getByLabel('设置弹窗的统一打字速度').inputValue(), '10');
+  assert.equal(await page.getByLabel('设置弹窗的统一打字速度').getAttribute('min'), '5');
+  assert.equal(await page.getByLabel('设置弹窗的统一打字速度').getAttribute('max'), '60');
   assert.equal(await page.getByLabel('设置弹窗的统一放大比例').inputValue(), '120');
   assert.equal(await page.getByLabel('设置弹窗的统一删除速度').inputValue(), '40');
   assert.match(
@@ -326,6 +328,31 @@ try {
   assert.match(await page.locator('.editor-stage-frame .code-line').first().innerText(), /use pulse::bucket::Bucket;/);
   await page.locator('.file-tab').filter({ hasText: 'bucket.rs' }).click();
   await page.waitForFunction(() => document.querySelectorAll('.editor-stage-frame .code-line').length === 28);
+
+  // Commit details can be partly hidden, fully hidden, or extended with custom text.
+  const metaSection = page.locator('.commit-details-section');
+  assert.match(await page.locator('.editor-stage-frame .commit-meta').innerText(), /林默[\s\S]*2026[\s\S]*个文件[\s\S]*断点/);
+  assert.equal(await page.locator('.editor-stage-frame .commit-hash').count(), 1);
+  await page.getByLabel('显示日期').uncheck();
+  await page.getByLabel('显示文件数量').uncheck();
+  await page.getByLabel('提交详情自定义内容').fill('讲解重点：补充令牌顺序');
+  await page.waitForTimeout(220);
+  const partialMeta = await page.locator('.editor-stage-frame .commit-meta').innerText();
+  assert.match(partialMeta, /林默/);
+  assert.ok(!partialMeta.includes('2026'), 'date should be hidden when its toggle is off');
+  assert.ok(!/\d+\s*个文件/.test(partialMeta), 'file count should be hidden when its toggle is off');
+  assert.match(partialMeta, /讲解重点：补充令牌顺序/);
+  assert.equal(await page.locator('.editor-stage-frame .commit-hash').count(), 1);
+  await page.screenshot({ path: path.join(OUT, '02c-commit-meta-custom.png') });
+  await metaSection.getByRole('button', { name: '全部隐藏' }).click();
+  await page.waitForFunction(() => !document.querySelector('.editor-stage-frame .commit-meta') && !document.querySelector('.editor-stage-frame .commit-hash'));
+  assert.equal(await page.getByLabel('提交详情自定义内容').inputValue(), '');
+  assert.match(await page.locator('.editor-stage-frame .commit-counter').innerText(), /04\s*\/\s*07/);
+  await metaSection.getByRole('button', { name: '全部显示' }).click();
+  await page.waitForSelector('.editor-stage-frame .commit-meta');
+  assert.equal(await page.locator('.editor-stage-frame .commit-hash').count(), 1);
+  assert.match(await page.locator('.editor-stage-frame .commit-meta').innerText(), /林默[\s\S]*2026[\s\S]*个文件[\s\S]*断点/);
+  console.log('✓ commit details: default full row, partial toggles + custom text, hide-all, and restore-all');
 
   const oldTotalText = await page.locator('.preview-time').innerText();
   assert.match(oldTotalText, /0:0\d/);
@@ -1119,7 +1146,7 @@ try {
   console.log('✓ 25-file slide: all files are tabs/tree leaves; active tab and tree row stay visible while switching');
   await page.locator('.btn-animation-settings').click();
   await page.waitForSelector('.animation-settings-dialog');
-  await setRangeInput(page.getByLabel('设置弹窗的统一打字速度'), 200);
+  await setRangeInput(page.getByLabel('设置弹窗的统一打字速度'), 60);
   await page.waitForTimeout(260);
   await page.locator('.animation-settings-dialog .btn-primary').click();
   await page.waitForSelector('.animation-settings-dialog', { state: 'detached' });

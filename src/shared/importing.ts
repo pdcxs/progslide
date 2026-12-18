@@ -1,5 +1,5 @@
 import type { CommitFile, CommitPayload, CommitSlide, ContextFile, Project, RepoInspect, Slide } from './types';
-import { DEFAULT_ANIMATION_DEFAULTS } from './types';
+import { DEFAULT_ANIMATION_DEFAULTS, clampTypingSpeed } from './types';
 import { uid } from './defaults';
 import { detectLanguage } from './languages';
 import { DEFAULT_APPEARANCE, DEFAULT_THEME, isThemeFamilyId, normalizeAppearance } from './themes';
@@ -127,10 +127,21 @@ export function normalizeProject(project: Project): Project {
   // old default during the one-time migration so upgraded projects actually
   // receive the new requested default of 10 unless they had changed it.
   const legacyDefaultSpeed = migrateGateDefaults && project.defaults?.typingSpeed === 60;
-  const slides: Slide[] = (project.slides ?? []).map((slide) => ({
-    ...slide,
-    startOnSpace: migrateGateDefaults ? true : slide.startOnSpace !== false,
-  }));
+  const requestedDefaultSpeed = legacyDefaultSpeed
+    ? DEFAULT_ANIMATION_DEFAULTS.typingSpeed
+    : typeof project.defaults?.typingSpeed === 'number'
+      ? project.defaults.typingSpeed
+      : DEFAULT_ANIMATION_DEFAULTS.typingSpeed;
+  const slides: Slide[] = (project.slides ?? []).map((slide) => {
+    const next: Slide = {
+      ...slide,
+      startOnSpace: migrateGateDefaults ? true : slide.startOnSpace !== false,
+    };
+    if ((next.kind === 'commit' || next.kind === 'terminal') && typeof next.typingSpeed === 'number') {
+      return { ...next, typingSpeed: clampTypingSpeed(next.typingSpeed) };
+    }
+    return next;
+  });
   return {
     ...project,
     source: project.source ?? {},
@@ -138,12 +149,7 @@ export function normalizeProject(project: Project): Project {
     theme: isThemeFamilyId(project.theme) ? project.theme : DEFAULT_THEME,
     appearance: normalizeAppearance(project.appearance),
     defaults: {
-      typingSpeed:
-        legacyDefaultSpeed
-          ? DEFAULT_ANIMATION_DEFAULTS.typingSpeed
-          : typeof project.defaults?.typingSpeed === 'number'
-            ? project.defaults.typingSpeed
-            : DEFAULT_ANIMATION_DEFAULTS.typingSpeed,
+      typingSpeed: clampTypingSpeed(requestedDefaultSpeed),
       zoomScale:
         typeof project.defaults?.zoomScale === 'number' ? project.defaults.zoomScale : DEFAULT_ANIMATION_DEFAULTS.zoomScale,
       deleteSpeed:

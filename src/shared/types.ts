@@ -7,6 +7,13 @@ export type EntranceAnimation = 'none' | 'fade' | 'slide-up' | 'zoom';
 /** How removed lines are animated. `typing` backspaces characters one at a time. */
 export type DeleteMode = 'block' | 'typing';
 
+export const TYPING_SPEED_MIN = 5;
+export const TYPING_SPEED_MAX = 60;
+
+export function clampTypingSpeed(value: number): number {
+  return Math.min(TYPING_SPEED_MAX, Math.max(TYPING_SPEED_MIN, value));
+}
+
 export interface AnimationDefaults {
   /** Default characters-per-second for slides that follow the global value. */
   typingSpeed: number;
@@ -69,6 +76,38 @@ export interface CommitMeta {
   repoName: string;
 }
 
+/** Per-slide visibility and optional extra text for the commit details row. */
+export interface CommitMetaDisplay {
+  showAuthor: boolean;
+  showDate: boolean;
+  showFileCount: boolean;
+  showHash: boolean;
+  showPacing: boolean;
+  customText: string;
+}
+
+export const DEFAULT_COMMIT_META_DISPLAY: CommitMetaDisplay = {
+  showAuthor: true,
+  showDate: true,
+  showFileCount: true,
+  showHash: true,
+  showPacing: true,
+  customText: '',
+};
+
+/** Older slides have no metaDisplay and keep the original full commit details. */
+export function resolveCommitMetaDisplay(slide: Pick<CommitSlide, 'metaDisplay'>): CommitMetaDisplay {
+  const display = slide.metaDisplay;
+  return {
+    showAuthor: display?.showAuthor !== false,
+    showDate: display?.showDate !== false,
+    showFileCount: display?.showFileCount !== false,
+    showHash: display?.showHash !== false,
+    showPacing: display?.showPacing !== false,
+    customText: typeof display?.customText === 'string' ? display.customText : '',
+  };
+}
+
 /** An unchanged repository file shown alongside the changed files of a slide. */
 export interface ContextFile {
   path: string;
@@ -91,6 +130,8 @@ export interface CommitSlide extends SlideBase {
   files: CommitFile[];
   /** All other files present at this commit, viewable but not animated. */
   contextFiles?: ContextFile[];
+  /** Which commit details to show; missing fields use the full default set. */
+  metaDisplay?: Partial<CommitMetaDisplay>;
   treeBefore: string[];
   treeAfter: string[];
   treeTruncated?: boolean;

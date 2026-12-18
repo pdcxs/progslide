@@ -789,8 +789,8 @@ export function Editor({
                 <RangeControl
                   label="统一打字速度"
                   value={project.defaults.typingSpeed}
-                  min={10}
-                  max={220}
+                  min={5}
+                  max={60}
                   step={1}
                   onChange={(value) => updateDefaults({ typingSpeed: value })}
                   display={`${project.defaults.typingSpeed} 字符/秒`}

@@ -57,7 +57,7 @@ function commitSlide(overrides: Partial<CommitSlide> = {}): CommitSlide {
     treeAfter: [],
     omitted: [],
     typingMode: 'auto',
-    typingSpeed: 120,
+    typingSpeed: 60,
     zoomScale: null,
     deleteSpeed: null,
     deleteMode: null,
@@ -443,21 +443,21 @@ describe('commit program', () => {
   it('resolves unified typing speed and zoom, with per-slide overrides', () => {
     expect(DEFAULT_ANIMATION_DEFAULTS.typingSpeed).toBe(10);
     const defaults: AnimationDefaults = {
-      typingSpeed: 200,
+      typingSpeed: 60,
       zoomScale: 1.35,
       deleteSpeed: 40,
       deleteMode: 'block',
     };
     const following = { ...slide, typingSpeed: null, zoomScale: null };
-    expect(resolveTypingSpeed(following, defaults)).toBe(200);
+    expect(resolveTypingSpeed(following, defaults)).toBe(60);
     expect(resolveZoomScale(following, defaults)).toBe(1.35);
     const followingProgram = buildCommitProgram(following, defaults);
     const followingChar = followingProgram.steps.find((s) => s.action?.type === 'type-char');
-    expect(followingChar?.duration).toBeCloseTo(5);
+    expect(followingChar?.duration).toBeCloseTo(1000 / 60);
 
-    const overridden = buildCommitProgram({ ...following, typingSpeed: 100, zoomScale: 1.1 }, defaults);
+    const overridden = buildCommitProgram({ ...following, typingSpeed: 30, zoomScale: 1.1 }, defaults);
     const overriddenChar = overridden.steps.find((s) => s.action?.type === 'type-char');
-    expect(overriddenChar?.duration).toBeCloseTo(10);
+    expect(overriddenChar?.duration).toBeCloseTo(1000 / 30);
     expect(overridden.totalMs).toBeGreaterThan(followingProgram.totalMs);
     expect(resolveZoomScale({ ...following, zoomScale: 1.1 }, defaults)).toBe(1.1);
     expect(
@@ -468,6 +468,10 @@ describe('commit program', () => {
     ).toBe(33);
     const freshSlide = buildCommitProgram({ ...slide, typingSpeed: null });
     expect(freshSlide.steps.find((s) => s.action?.type === 'type-char')?.duration).toBeCloseTo(100);
+    // 5..60 is the effective range, even for legacy or out-of-range data.
+    expect(resolveTypingSpeed({ typingSpeed: 200 }, defaults)).toBe(60);
+    expect(resolveTypingSpeed({ typingSpeed: 1 }, defaults)).toBe(5);
+    expect(resolveTypingSpeed(following, { ...defaults, typingSpeed: 200 })).toBe(60);
   });
 
   it('edits a replaced line in place, inserting only the missing character for word → world', () => {
@@ -677,7 +681,7 @@ describe('commit program', () => {
       treeBefore: ['src/lib.rs'],
       treeAfter: ['src/lib.rs'],
       pauseMode: 'hunk',
-      typingSpeed: 1000,
+    typingSpeed: 60,
     });
     const program = buildCommitProgram(variant);
     const focusSteps = program.steps.filter((s) => s.action?.type === 'focus-hunk');
@@ -795,7 +799,7 @@ describe('commit program', () => {
       deleteMode: 'block',
     });
     expect(migrated.slides[0].startOnSpace).toBe(true);
-    expect(migrated.slides[0].kind === 'commit' && migrated.slides[0].typingSpeed).toBe(64);
+    expect(migrated.slides[0].kind === 'commit' && migrated.slides[0].typingSpeed).toBe(60);
 
     // The previous shipped default of 60 is treated as an old default once.
     const fromOldDefault = normalizeProject({ ...oldProject, defaults: { typingSpeed: 60, zoomScale: 1.2 } });
@@ -946,7 +950,7 @@ describe('terminal program', () => {
     output: 'Creating package\nFinished dev profile\n',
     commandMode: 'typing',
     outputMode: 'lines',
-    typingSpeed: 200,
+    typingSpeed: 60,
     generatedTitle: 'Generated',
     generatedFiles: 'hello/Cargo.toml\nhello/src/main.rs\nhello/.gitignore',
   };

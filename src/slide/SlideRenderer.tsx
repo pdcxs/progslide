@@ -33,7 +33,7 @@ import type {
   TerminalSlide,
   TextSlide,
 } from '../shared/types';
-import { DEFAULT_ANIMATION_DEFAULTS } from '../shared/types';
+import { DEFAULT_ANIMATION_DEFAULTS, resolveCommitMetaDisplay } from '../shared/types';
 import type { Appearance, ThemeFamilyId } from '../shared/themes';
 import { DEFAULT_APPEARANCE, DEFAULT_THEME, themeCssVars } from '../shared/themes';
 import { fileStatusLabel } from '../shared/defaults';
@@ -255,6 +255,48 @@ function CommitView({
   const titleSize = headline.length > 112 ? 24 : headline.length > 72 ? 28 : headline.length > 46 ? 32 : 36;
   const caption = (slide.caption || '').replace(/\s+/g, ' ').trim();
   const initials = (slide.commit.author || '?').trim().slice(0, 1).toUpperCase() || '?';
+  const metaDisplay = resolveCommitMetaDisplay(slide);
+  const customMeta = metaDisplay.customText.trim();
+  const metaParts: ReactNode[] = [];
+  if (metaDisplay.showAuthor) {
+    metaParts.push(
+      <Fragment key="author">
+        <span className="commit-avatar" aria-hidden="true">
+          {initials}
+        </span>
+        <span className="commit-author">{slide.commit.author}</span>
+      </Fragment>,
+    );
+  }
+  if (metaDisplay.showDate) {
+    metaParts.push(
+      <span className="commit-meta-date" key="date">
+        {formatDate(slide.commit.date)}
+      </span>,
+    );
+  }
+  if (metaDisplay.showFileCount) {
+    metaParts.push(
+      <span className="commit-meta-files" key="file-count">
+        {files.length + extraFiles.length} 个文件
+      </span>,
+    );
+  }
+  if (metaDisplay.showPacing) {
+    metaParts.push(
+      <span className="meta-pacing" key="pacing">
+        空格确认断点 · 按
+        {slide.pauseMode === 'hunk' ? ' Hunk' : slide.pauseMode === 'line' ? '行' : slide.pauseMode === 'function' ? '函数' : '文件'}
+      </span>,
+    );
+  }
+  if (customMeta) {
+    metaParts.push(
+      <span className="commit-meta-custom" key="custom">
+        {customMeta}
+      </span>,
+    );
+  }
 
   useLayoutEffect(() => {
     const v = viewportRef.current;
@@ -350,7 +392,7 @@ function CommitView({
           <span className="commit-kind">COMMIT</span>
         </div>
         <div className="commit-top-right">
-          <span className="commit-hash">#{slide.commit.shortHash}</span>
+          {metaDisplay.showHash && <span className="commit-hash">#{slide.commit.shortHash}</span>}
           <span className="commit-counter">
             {pad2(meta.index + 1)} / {pad2(meta.total)}
           </span>
@@ -366,22 +408,16 @@ function CommitView({
             {caption}
           </p>
         )}
-        <div className="commit-meta">
-          <span className="commit-avatar" aria-hidden="true">
-            {initials}
-          </span>
-          <span className="commit-author">{slide.commit.author}</span>
-          <span className="meta-dot" />
-          <span>{formatDate(slide.commit.date)}</span>
-          <span className="meta-dot" />
-          <span>{files.length + extraFiles.length} 个文件</span>
-          {slide.pauseMode === 'file' || slide.pauseMode === 'hunk' || slide.pauseMode === 'function' || slide.pauseMode === 'line' ? (
-            <>
-              <span className="meta-dot" />
-              <span className="meta-pacing">空格确认断点 · 按{slide.pauseMode === 'hunk' ? ' Hunk' : slide.pauseMode === 'line' ? '行' : slide.pauseMode === 'function' ? '函数' : '文件'}</span>
-            </>
-          ) : null}
-        </div>
+        {metaParts.length > 0 && (
+          <div className="commit-meta">
+            {metaParts.map((part, index) => (
+              <Fragment key={index}>
+                {index > 0 && <span className="meta-dot" aria-hidden="true" />}
+                {part}
+              </Fragment>
+            ))}
+          </div>
+        )}
       </header>
 
       <div className="commit-workspace">

@@ -7,7 +7,7 @@ import {
   type Slide,
   type TerminalSlide,
 } from './types';
-import { PAUSE_MODE_LABEL } from './types';
+import { PAUSE_MODE_LABEL, clampTypingSpeed } from './types';
 import { DEFAULT_ANIMATION_DEFAULTS } from './types';
 import { computeFileDiff, splitLines, type FileDiff } from './diff';
 import { detectFunctions, findEnclosingFunction, functionKey } from './functions';
@@ -145,9 +145,13 @@ export function resolveTypingSpeed(
   slide: Pick<CommitSlide | TerminalSlide, 'typingSpeed'>,
   defaults: AnimationDefaults = DEFAULT_ANIMATION_DEFAULTS,
 ): number {
-  return typeof slide.typingSpeed === 'number' && Number.isFinite(slide.typingSpeed)
-    ? slide.typingSpeed
-    : defaults.typingSpeed;
+  const requested =
+    typeof slide.typingSpeed === 'number' && Number.isFinite(slide.typingSpeed)
+      ? slide.typingSpeed
+      : defaults.typingSpeed;
+  return clampTypingSpeed(
+    typeof requested === 'number' && Number.isFinite(requested) ? requested : DEFAULT_ANIMATION_DEFAULTS.typingSpeed,
+  );
 }
 
 /** Effective hunk magnification: per-slide override, or the project-wide unified value. */

@@ -14,6 +14,7 @@ import { computeFileDiff, splitLines, type FileDiff } from './diff';
 import { detectFunctions, findEnclosingFunction, functionKey } from './functions';
 import { parseGeneratedPaths } from './tree';
 import { markdownUnits } from './markdownBlocks';
+import { diffArrays } from 'diff';
 
 export interface DisplayLine {
   id: string;
@@ -525,19 +526,64 @@ export function functionPauseLines(diff: FileDiff, newLines: string[], language:
   return out;
 }
 
-/**
- * Character-level edit for a replaced line: keep the shared prefix/suffix and
- * only remove/insert the differing middle. "word" -> "world" therefore inserts
- * one `l` after `wor` instead of rewriting the whole line. Leading whitespace
- * is part of the prefix: identical indentation is never touched, and when the
- * indentation changes the edit starts at the common indentation column (remove
- * old code + extra old indent, then type any extra new indent + new code).
- */
-export function planLineMorph(oldText: string, newText: string): {
-  prefix: number;
-  oldMiddle: string[];
-  newMiddle: string[];
-} {
+type MorphTokenKind = 'word' | 'number' | 'space' | 'symbol';
+
+interface MorphToken {
+  text: string;
+  kind: MorphTokenKind;
+  /** Length in Unicode code points (the same unit as cursor actions). */
+  length: number;
+}
+
+const MORPH_MULTI_OPS = [
+  '>>>=', '===', '!==', '>>>', '<<=', '>>=', '...', '<=>', '==', '!=', '<=', '>=',
+  '++', '--', '&&', '||', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '<<', '>>',
+  '**', '??', '?.', '::', '=>', '->', '..=', '//', ':=', '<>', '/*', '*/',
+].sort((a, b) => b.length - a.length);
+const MORPH_ESCAPE_RE = /[.*+?^${}()|[\]\\]/g;
+const MORPH_TOKEN_RE = new RegExp(
+  [
+    '\\s+',
+    '[\\p{L}_$][\\p{L}\\p{N}_$]*',
+    '\\d[\\p{L}\\p{N}_$.]*',
+    ...MORPH_MULTI_OPS.map((op) => op.replace(MORPH_ESCAPE_RE, '\\$&')),
+    '[^\\s\\p{L}\\p{N}_$]',
+  ].join('|'),
+  'gu',
+);
+
+function tokenizeLine(text: string): MorphToken[] {
+  const tokens: MorphToken[] = [];
+  MORPH_TOKEN_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = MORPH_TOKEN_RE.exec(text)) !== null) {
+    const value = match[0];
+    if (!value) {
+      MORPH_TOKEN_RE.lastIndex++;
+      continue;
+    }
+    const kind: MorphTokenKind = /^\s/u.test(value)
+      ? 'space'
+      : /^[\p{L}_$]/u.test(value)
+        ? 'word'
+        : /^\d/u.test(value)
+          ? 'number'
+          : 'symbol';
+    tokens.push({ text: value, kind, length: Array.from(value).length });
+  }
+  return tokens;
+}
+
+export interface LineMorphEdit {
+  /** Code-point offset in the old line where this edit starts. */
+  oldStart: number;
+  /** Number of old code points removed at oldStart. */
+  oldCount: number;
+  /** Replacement text inserted at oldStart. */
+  newText: string;
+}
+
+function refineWordEdit(start: number, oldText: string, newText: string): LineMorphEdit[] | null {
   const before = Array.from(oldText);
   const after = Array.from(newText);
   let prefix = 0;
@@ -550,10 +596,128 @@ export function planLineMorph(oldText: string, newText: string): {
   ) {
     suffix++;
   }
+  const common = prefix + suffix;
+  // Only closely related identifiers (word -> world, bye -> goodbye,
+  // oldValue -> newValue) are refined to a character-level tweak inside the
+  // word. Unrelated identifiers (int -> size_t) are replaced as whole words.
+  if (common === 0 || common / Math.max(before.length, after.length) < 0.4) return null;
+  const oldMiddle = before.slice(prefix, before.length - suffix);
+  const newMiddle = after.slice(prefix, after.length - suffix);
+  if (oldMiddle.length === 0 && newMiddle.length === 0) return [];
+  return [{ oldStart: start + prefix, oldCount: oldMiddle.length, newText: newMiddle.join('') }];
+}
+
+/**
+ * Word/token-level edit plan for a replaced line. Whitespace between unchanged
+ * tokens and the common leading indentation are kept untouched. Lexical words,
+ * numbers, operators and punctuation are compared as tokens; a token that only
+ * changed is removed/replaced as a unit (int -> size_t, 0 -> 10, ++ -> --).
+ * Closely related identifiers still use a small character-level refinement so
+ * word -> world inserts the missing `l` without rewriting the whole word.
+ * Whitespace-only or operator tokens are never character-refined.
+ */
+export function planLineEdits(oldText: string, newText: string): LineMorphEdit[] {
+  const oldChars = Array.from(oldText);
+  const newChars = Array.from(newText);
+  let indent = 0;
+  while (
+    indent < oldChars.length &&
+    indent < newChars.length &&
+    oldChars[indent] === newChars[indent] &&
+    /\s/u.test(oldChars[indent])
+  ) {
+    indent++;
+  }
+  const oldTokens = tokenizeLine(oldChars.slice(indent).join(''));
+  const newTokens = tokenizeLine(newChars.slice(indent).join(''));
+  const parts = diffArrays(
+    oldTokens.map((token) => token.text),
+    newTokens.map((token) => token.text),
+  ) as Array<{ value: string[]; added?: boolean; removed?: boolean }>;
+  const edits: LineMorphEdit[] = [];
+  let oldIndex = 0;
+  let newIndex = 0;
+  let oldPos = indent;
+  let groupStart = -1;
+  let groupOldCount = 0;
+  let groupNewText = '';
+  let removed: MorphToken[] = [];
+  let added: MorphToken[] = [];
+
+  const flush = () => {
+    if (groupStart < 0) return;
+    if (groupOldCount > 0 || groupNewText.length > 0) {
+      let refined: LineMorphEdit[] | null = null;
+      if (removed.length === 1 && added.length === 1 && removed[0].kind === 'word' && added[0].kind === 'word') {
+        refined = refineWordEdit(groupStart, removed[0].text, added[0].text);
+      }
+      if (refined) edits.push(...refined);
+      else edits.push({ oldStart: groupStart, oldCount: groupOldCount, newText: groupNewText });
+    }
+    groupStart = -1;
+    groupOldCount = 0;
+    groupNewText = '';
+    removed = [];
+    added = [];
+  };
+
+  for (const part of parts) {
+    if (!part.added && !part.removed) {
+      flush();
+      for (let i = 0; i < part.value.length; i++) {
+        oldPos += oldTokens[oldIndex++].length;
+        newIndex++;
+      }
+    } else if (part.removed) {
+      if (groupStart < 0) groupStart = oldPos;
+      for (let i = 0; i < part.value.length; i++) {
+        const token = oldTokens[oldIndex++];
+        removed.push(token);
+        groupOldCount += token.length;
+        oldPos += token.length;
+      }
+    } else {
+      if (groupStart < 0) groupStart = oldPos;
+      for (let i = 0; i < part.value.length; i++) {
+        const token = newTokens[newIndex++];
+        added.push(token);
+        groupNewText += token.text;
+      }
+    }
+  }
+  flush();
+  return edits;
+}
+
+/**
+ * Legacy single-span shape kept for callers/tests that only need the classic
+ * one-middle morph. Animation uses the ordered word-level edits above.
+ */
+export function planLineMorph(oldText: string, newText: string): {
+  prefix: number;
+  oldMiddle: string[];
+  newMiddle: string[];
+} {
+  const before = Array.from(oldText);
+  const after = Array.from(newText);
+  const edits = planLineEdits(oldText, newText);
+  if (edits.length === 0) return { prefix: before.length, oldMiddle: [], newMiddle: [] };
+  const first = edits[0];
+  const last = edits[edits.length - 1];
+  let delta = 0;
+  let lastNewStart = last.oldStart;
+  for (const edit of edits) {
+    const newStart = edit.oldStart + delta;
+    if (edit === last) lastNewStart = newStart;
+    delta += Array.from(edit.newText).length - edit.oldCount;
+  }
+  const prefix = first.oldStart;
+  const oldEnd = last.oldStart + last.oldCount;
+  const newEnd = lastNewStart + Array.from(last.newText).length;
   return {
     prefix,
-    oldMiddle: before.slice(prefix, before.length - suffix),
-    newMiddle: after.slice(prefix, after.length - suffix),
+    oldMiddle: before.slice(prefix, oldEnd),
+    newMiddle: after.slice(prefix, newEnd),
   };
 }
 
@@ -695,25 +859,38 @@ export function buildCommitProgram(
           const newLineIndex = block.newStart + li;
           const oldLineId = `o${block.oldStart + li}`;
           const newLineId = `n${newLineIndex}`;
-          const plan = planLineMorph(block.deleted[li], block.inserted[li]);
+          const edits = planLineEdits(block.deleted[li], block.inserted[li]);
+          const oldLineLength = Array.from(block.deleted[li]).length;
           steps.push({
             duration: 0,
-            action: { type: 'begin-line-edit', lineId: oldLineId, column: plan.prefix },
+            action: {
+              type: 'begin-line-edit',
+              lineId: oldLineId,
+              column: edits.length > 0 ? edits[0].oldStart : oldLineLength,
+            },
             label: '比较新旧行，原地修改',
           });
-          for (let k = plan.oldMiddle.length - 1; k >= 0; k--) {
-            steps.push({
-              duration: deleteCharMs,
-              action: { type: 'delete-char', lineId: oldLineId, at: plan.prefix + k },
-              label: '只删除不同的字符',
-            });
-          }
-          for (let j = 0; j < plan.newMiddle.length; j++) {
-            steps.push({
-              duration: charMs,
-              action: { type: 'type-char', lineId: oldLineId, char: plan.newMiddle[j], at: plan.prefix + j },
-              label: '只插入缺少的字符',
-            });
+          // Apply the token-level edits from left to right. `delta` maps the
+          // next old-line offset to its current position after earlier edits.
+          let delta = 0;
+          for (const edit of edits) {
+            const start = edit.oldStart + delta;
+            for (let k = edit.oldCount - 1; k >= 0; k--) {
+              steps.push({
+                duration: deleteCharMs,
+                action: { type: 'delete-char', lineId: oldLineId, at: start + k },
+                label: '只删除不同的字符',
+              });
+            }
+            const newChars = Array.from(edit.newText);
+            for (let j = 0; j < newChars.length; j++) {
+              steps.push({
+                duration: charMs,
+                action: { type: 'type-char', lineId: oldLineId, char: newChars[j], at: start + j },
+                label: '只插入缺少的字符',
+              });
+            }
+            delta += newChars.length - edit.oldCount;
           }
           steps.push({
             duration: 0,

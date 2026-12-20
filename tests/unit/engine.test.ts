@@ -24,6 +24,7 @@ import {
   includedFiles,
   isBinaryCommitFile,
   planLineMorph,
+  planLineEdits,
   resolveFileMode,
   resolveTypingSpeed,
   resolveZoomScale,
@@ -385,7 +386,12 @@ describe('commit program', () => {
     const expectedChangedChars = changedBlocks.reduce((total, block) => {
       const pairs = Math.min(block.deleted.length, block.inserted.length);
       const paired = block.deleted.slice(0, pairs).reduce(
-        (sum, oldLine, index) => sum + planLineMorph(oldLine, block.inserted[index]).newMiddle.length,
+        (sum, oldLine, index) =>
+          sum +
+          planLineEdits(oldLine, block.inserted[index]).reduce(
+            (editSum, edit) => editSum + Array.from(edit.newText).length,
+            0,
+          ),
         0,
       );
       return total + paired + block.inserted.slice(pairs).reduce((sum, line) => sum + Array.from(line).length, 0);
@@ -630,21 +636,92 @@ describe('commit program', () => {
       actions.flatMap((action) =>
         action.type === 'delete-char' && action.lineId === lineId && typeof action.at === 'number' ? [action.at] : [],
       );
+    const typePositions = (lineId: string) =>
+      actions.flatMap((action) =>
+        action.type === 'type-char' && action.lineId === lineId && typeof action.at === 'number' ? [action.at] : [],
+      );
 
     // Old line 1 -> new line 1: same indentation, change only from column 4.
-    expect(typedOn('o1')).toBe('if (ready) {');
+    expect(typedOn('o1').startsWith(' ')).toBe(false);
     expect(deletePositions('o1').every((at) => at >= 4)).toBe(true);
+    expect(typePositions('o1').every((at) => at >= 4)).toBe(true);
     // Old line 2 -> new line 2: the old 4-space indent stays; delete the old
     // statement, then type the 4 extra indent spaces + the new statement.
-    expect(typedOn('o2')).toBe('    const newValue = compute(a)');
+    expect(typedOn('o2').startsWith('    const')).toBe(true);
     expect(deletePositions('o2').every((at) => at >= 4)).toBe(true);
+    expect(typePositions('o2').every((at) => at >= 4)).toBe(true);
     expect(actions.filter((action) => action.type === 'insert-line').map((action) => action.lineId)).toEqual([
       'n3',
       'n4',
       'n5',
     ]);
     expect(actions.some((action) => action.type === 'mark-remove' || action.type === 'remove-lines')).toBe(false);
+    let snap = program.initial as CommitSnapshot;
+    const pairTexts = [snap.lines[1].text, snap.lines[2].text];
+    for (const step of program.steps) {
+      if (!step.action) continue;
+      snap = applyProgramAction(mixed, snap, step.action) as CommitSnapshot;
+      pairTexts.push(snap.lines[1].text, snap.lines[2].text);
+    }
+    expect(pairTexts.every((text) => text.startsWith('    '))).toBe(true);
     expect(normalized(run(mixed).snapshot)).toEqual(normalized(program.final));
+  });
+
+  it('rewrites a loop using word-level edits rather than one coarse middle replacement', () => {
+    const oldText = 'for (int i = 0; i < 10; i++)';
+    const newText = 'for (size_t i = 10; i >= 0; i--)';
+    const oldChars = Array.from(oldText);
+    const edits = planLineEdits(oldText, newText);
+    expect(edits.map((edit) => [oldChars.slice(edit.oldStart, edit.oldStart + edit.oldCount).join(''), edit.newText])).toEqual([
+      ['int', 'size_t'],
+      ['0', '10'],
+      ['<', '>='],
+      ['10', '0'],
+      ['++', '--'],
+    ]);
+    // The old single-span helper is still compatible for simple morphs.
+    expect(planLineMorph('word', 'world')).toEqual({ prefix: 3, oldMiddle: [], newMiddle: ['l'] });
+
+    const loopSlide = commitSlide({
+      files: [
+        file({
+          path: 'src/loop.c',
+          language: 'c',
+          oldContent: `${oldText}\n`,
+          newContent: `${newText}\n`,
+        }),
+      ],
+      treeBefore: ['src/loop.c'],
+      treeAfter: ['src/loop.c'],
+      typingSpeed: 20,
+      pauseMode: 'hunk',
+    });
+    const program = buildCommitProgram(loopSlide);
+    const actions = program.steps.flatMap((step) => (step.action ? [step.action] : []));
+    expect(actions.filter((action) => action.type === 'insert-line' || action.type === 'remove-lines')).toHaveLength(0);
+    expect(actions.filter((action) => action.type === 'delete-char')).toHaveLength(3 + 1 + 1 + 2 + 2);
+    expect(actions.filter((action) => action.type === 'type-char')).toHaveLength(
+      Array.from('size_t').length + Array.from('10').length + Array.from('>=').length + Array.from('0').length + Array.from('--').length,
+    );
+    let snap = program.initial as CommitSnapshot;
+    const states: string[] = [snap.lines[0].text];
+    for (const step of program.steps) {
+      if (!step.action) continue;
+      snap = applyProgramAction(loopSlide, snap, step.action) as CommitSnapshot;
+      if (states[states.length - 1] !== snap.lines[0].text) states.push(snap.lines[0].text);
+    }
+    for (const expected of [
+      oldText,
+      'for (size_t i = 0; i < 10; i++)',
+      'for (size_t i = 10; i < 10; i++)',
+      'for (size_t i = 10; i >= 10; i++)',
+      'for (size_t i = 10; i >= 0; i++)',
+      newText,
+    ]) {
+      expect(states).toContain(expected);
+    }
+    expect(states.every((text) => text.startsWith('for ('))).toBe(true);
+    expect(normalized(run(loopSlide).snapshot)).toEqual(normalized(program.final));
   });
 
   it('aligns hunk pauses and hunk numbering with the displayed change blocks', () => {

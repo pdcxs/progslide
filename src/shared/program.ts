@@ -528,7 +528,10 @@ export function functionPauseLines(diff: FileDiff, newLines: string[], language:
 /**
  * Character-level edit for a replaced line: keep the shared prefix/suffix and
  * only remove/insert the differing middle. "word" -> "world" therefore inserts
- * one `l` after `wor` instead of rewriting the whole line.
+ * one `l` after `wor` instead of rewriting the whole line. Leading whitespace
+ * is part of the prefix: identical indentation is never touched, and when the
+ * indentation changes the edit starts at the common indentation column (remove
+ * old code + extra old indent, then type any extra new indent + new code).
  */
 export function planLineMorph(oldText: string, newText: string): {
   prefix: number;
@@ -645,13 +648,14 @@ export function buildCommitProgram(
       steps.push({ duration: 480, label: '内容未变' });
     } else {
       const fnPause = slide.pauseMode === 'function' ? functionPauseLines(diff, newLines, file.language) : new Set<number>();
-      const hunkLastBlock = new Map<number, number>();
-      for (const h of diff.hunks) hunkLastBlock.set(h.index, h.blockIndexes[h.blockIndexes.length - 1]);
+      // Animation hunks are exactly the visible contiguous change blocks:
+      // focus, hunk numbering and hunk pauses must all split at the same place.
+      const hunkTotal = diff.blocks.length;
 
       let shift = 0;
       for (const block of diff.blocks) {
         if (lensOn) {
-          const hunk = diff.hunks[block.hunkIndex];
+          const hunkIndex = block.index;
           // Zoom only the lines that actually change in this block. Unified
           // diff context belongs to the hunk's display range, not its edit:
           // appending a function must never enlarge the unchanged function above.
@@ -660,17 +664,17 @@ export function buildCommitProgram(
             action: {
               type: 'focus-hunk',
               hunk: {
-                index: hunk.index,
-                total: diff.hunks.length,
+                index: hunkIndex,
+                total: hunkTotal,
                 oldStart: block.oldStart,
                 oldEnd: block.oldStart + block.deleted.length,
                 newStart: block.newStart,
                 newEnd: block.newStart + block.inserted.length,
               },
             },
-            label: `聚焦 Hunk ${hunk.index + 1}/${diff.hunks.length}`,
+            label: `聚焦 Hunk ${hunkIndex + 1}/${hunkTotal}`,
           });
-          steps.push({ duration: 340, label: `放大 Hunk ${hunk.index + 1}/${diff.hunks.length}` });
+          steps.push({ duration: 340, label: `放大 Hunk ${hunkIndex + 1}/${hunkTotal}` });
           // Finish the eased camera move (and zoom growth) before any typing
           // starts. The scroll starts with the focus-hunk action above; this
           // wait covers the full camera duration plus a small safety margin.
@@ -680,104 +684,108 @@ export function buildCommitProgram(
           });
         }
         const at = block.oldStart + shift;
-        const smartEdit = block.deleted.length > 0 && block.deleted.length === block.inserted.length;
-        if (smartEdit) {
-          // Equal-sized replacements are edited in place: keep the shared
-          // prefix/suffix and animate only the middle differences. Example:
-          // "word" -> "world" is just one inserted `l` after `wor`.
-          for (let li = 0; li < block.deleted.length; li++) {
-            const newLineIndex = block.newStart + li;
-            const oldLineId = `o${block.oldStart + li}`;
-            const newLineId = `n${newLineIndex}`;
-            const plan = planLineMorph(block.deleted[li], block.inserted[li]);
+        const pairCount = Math.min(block.deleted.length, block.inserted.length);
+        // Any replaced line is edited in place, even when the block changes
+        // its line count. Keep the common prefix/suffix (including identical
+        // leading indentation) and animate only the differing middle. When the
+        // indentation differs, the prefix is the common leading whitespace:
+        // remove the old extra indent with the old code, then type the new
+        // extra indent and the new code from that point.
+        for (let li = 0; li < pairCount; li++) {
+          const newLineIndex = block.newStart + li;
+          const oldLineId = `o${block.oldStart + li}`;
+          const newLineId = `n${newLineIndex}`;
+          const plan = planLineMorph(block.deleted[li], block.inserted[li]);
+          steps.push({
+            duration: 0,
+            action: { type: 'begin-line-edit', lineId: oldLineId, column: plan.prefix },
+            label: '比较新旧行，原地修改',
+          });
+          for (let k = plan.oldMiddle.length - 1; k >= 0; k--) {
             steps.push({
-              duration: 0,
-              action: { type: 'begin-line-edit', lineId: oldLineId, column: plan.prefix },
-              label: '比较新旧行，原地修改',
+              duration: deleteCharMs,
+              action: { type: 'delete-char', lineId: oldLineId, at: plan.prefix + k },
+              label: '只删除不同的字符',
             });
-            for (let k = plan.oldMiddle.length - 1; k >= 0; k--) {
-              steps.push({
-                duration: deleteCharMs,
-                action: { type: 'delete-char', lineId: oldLineId, at: plan.prefix + k },
-                label: '只删除不同的字符',
-              });
-            }
-            for (let j = 0; j < plan.newMiddle.length; j++) {
-              steps.push({
-                duration: charMs,
-                action: { type: 'type-char', lineId: oldLineId, char: plan.newMiddle[j], at: plan.prefix + j },
-                label: '只插入缺少的字符',
-              });
-            }
-            steps.push({
-              duration: 0,
-              action: { type: 'finish-line-edit', fromId: oldLineId, toId: newLineId, kind: 'inserted' },
-              label: '这一行更新完成',
-            });
-            if (slide.pauseMode === 'line') addWait('line');
-            else if (slide.pauseMode === 'function' && fnPause.has(newLineIndex)) addWait('function');
           }
-        } else {
-          if (block.deleted.length > 0) {
-            if (deleteMode === 'typing') {
-              steps.push({
-                duration: 0,
-                action: { type: 'mark-remove', index: at, count: block.deleted.length },
-                label: '标记待逐字删除的代码',
-              });
-              for (let li = block.deleted.length - 1; li >= 0; li--) {
-                const lineId = `o${block.oldStart + li}`;
-                const chars = Array.from(block.deleted[li]);
-                if (chars.length === 0) steps.push({ duration: 55, label: '空行' });
-                for (let k = chars.length - 1; k >= 0; k--) {
-                  steps.push({
-                    duration: deleteCharMs,
-                    action: { type: 'delete-char', lineId, at: k },
-                    label: '逐字删除旧代码',
-                  });
-                }
+          for (let j = 0; j < plan.newMiddle.length; j++) {
+            steps.push({
+              duration: charMs,
+              action: { type: 'type-char', lineId: oldLineId, char: plan.newMiddle[j], at: plan.prefix + j },
+              label: '只插入缺少的字符',
+            });
+          }
+          steps.push({
+            duration: 0,
+            action: { type: 'finish-line-edit', fromId: oldLineId, toId: newLineId, kind: 'inserted' },
+            label: '这一行更新完成',
+          });
+          if (slide.pauseMode === 'line') addWait('line');
+          else if (slide.pauseMode === 'function' && fnPause.has(newLineIndex)) addWait('function');
+        }
+        const extraOldCount = block.deleted.length - pairCount;
+        if (extraOldCount > 0) {
+          // Lines left over after the in-place pairs are removed from the end
+          // of the block (the paired edits already occupy the start).
+          const removeAt = at + pairCount;
+          if (deleteMode === 'typing') {
+            steps.push({
+              duration: 0,
+              action: { type: 'mark-remove', index: removeAt, count: extraOldCount },
+              label: '标记待逐字删除的代码',
+            });
+            for (let li = block.deleted.length - 1; li >= pairCount; li--) {
+              const lineId = `o${block.oldStart + li}`;
+              const chars = Array.from(block.deleted[li]);
+              if (chars.length === 0) steps.push({ duration: 55, label: '空行' });
+              for (let k = chars.length - 1; k >= 0; k--) {
+                steps.push({
+                  duration: deleteCharMs,
+                  action: { type: 'delete-char', lineId, at: k },
+                  label: '逐字删除旧代码',
+                });
               }
-              steps.push({
-                duration: 70,
-                action: { type: 'remove-lines', index: at, count: block.deleted.length },
-                label: '移除已经删空的旧行',
-              });
-            } else {
-              steps.push({
-                duration: blockDeleteMs,
-                action: { type: 'mark-remove', index: at, count: block.deleted.length },
-                label: '标记待删除的代码',
-              });
-              steps.push({
-                duration: blockDeleteMs,
-                action: { type: 'remove-lines', index: at, count: block.deleted.length },
-                label: '删除旧代码',
-              });
             }
-            shift -= block.deleted.length;
-          }
-
-          for (let li = 0; li < block.inserted.length; li++) {
-            const newLineIndex = block.newStart + li;
-            const lineId = `n${newLineIndex}`;
             steps.push({
-              duration: 0,
-              action: { type: 'insert-line', index: at + li, lineId },
-              label: '新的一行',
+              duration: 70,
+              action: { type: 'remove-lines', index: removeAt, count: extraOldCount },
+              label: '移除已经删空的旧行',
             });
-            const chars = Array.from(block.inserted[li]);
-            for (const char of chars) {
-              steps.push({ duration: charMs, action: { type: 'type-char', lineId, char } });
-            }
-            if (chars.length === 0) steps.push({ duration: 55, label: '空行' });
-            if (slide.pauseMode === 'line') addWait('line');
-            else if (slide.pauseMode === 'function' && fnPause.has(newLineIndex)) addWait('function');
+          } else {
+            steps.push({
+              duration: blockDeleteMs,
+              action: { type: 'mark-remove', index: removeAt, count: extraOldCount },
+              label: '标记待删除的代码',
+            });
+            steps.push({
+              duration: blockDeleteMs,
+              action: { type: 'remove-lines', index: removeAt, count: extraOldCount },
+              label: '删除旧代码',
+            });
           }
-          shift += block.inserted.length;
         }
 
-        const isLastInHunk = hunkLastBlock.get(block.hunkIndex) === block.index;
-        if (isLastInHunk && slide.pauseMode === 'hunk') {
+        // Only truly new lines are inserted blank; lines paired above already
+        // exist in place with their preserved indentation.
+        for (let li = pairCount; li < block.inserted.length; li++) {
+          const newLineIndex = block.newStart + li;
+          const lineId = `n${newLineIndex}`;
+          steps.push({
+            duration: 0,
+            action: { type: 'insert-line', index: at + li, lineId },
+            label: '新的一行',
+          });
+          const chars = Array.from(block.inserted[li]);
+          for (const char of chars) {
+            steps.push({ duration: charMs, action: { type: 'type-char', lineId, char } });
+          }
+          if (chars.length === 0) steps.push({ duration: 55, label: '空行' });
+          if (slide.pauseMode === 'line') addWait('line');
+          else if (slide.pauseMode === 'function' && fnPause.has(newLineIndex)) addWait('function');
+        }
+        shift += block.inserted.length - block.deleted.length;
+
+        if (slide.pauseMode === 'hunk') {
           addWait('hunk');
         } else if (
           (slide.pauseMode === 'line' || slide.pauseMode === 'function') &&

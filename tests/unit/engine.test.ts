@@ -383,16 +383,12 @@ describe('commit program', () => {
     const typeChars = program.steps.filter((s) => s.action?.type === 'type-char');
     const changedBlocks = computeFileDiff(changed.oldContent, changed.newContent).blocks;
     const expectedChangedChars = changedBlocks.reduce((total, block) => {
-      if (block.deleted.length > 0 && block.deleted.length === block.inserted.length) {
-        return (
-          total +
-          block.deleted.reduce(
-            (sum, oldLine, index) => sum + planLineMorph(oldLine, block.inserted[index]).newMiddle.length,
-            0,
-          )
-        );
-      }
-      return total + block.inserted.reduce((sum, line) => sum + Array.from(line).length, 0);
+      const pairs = Math.min(block.deleted.length, block.inserted.length);
+      const paired = block.deleted.slice(0, pairs).reduce(
+        (sum, oldLine, index) => sum + planLineMorph(oldLine, block.inserted[index]).newMiddle.length,
+        0,
+      );
+      return total + paired + block.inserted.slice(pairs).reduce((sum, line) => sum + Array.from(line).length, 0);
     }, 0);
     const expectedChars = expectedChangedChars + Array.from(splitLines(added.newContent).join('')).length;
     expect(typeChars.length).toBe(expectedChars);
@@ -425,7 +421,7 @@ describe('commit program', () => {
     // Interactive gates are zero-duration: they never extend the timed timeline.
     expect(new Set(totals).size).toBe(1);
     expect(counts.file).toBe(2); // two included files
-    expect(counts.hunk).toBe(computeFileDiff(changed.oldContent, changed.newContent).hunks.length);
+    expect(counts.hunk).toBe(computeFileDiff(changed.oldContent, changed.newContent).blocks.length);
     const insertedLines = computeFileDiff(changed.oldContent, changed.newContent).blocks.reduce(
       (n, b) => n + b.inserted.length,
       0,
@@ -454,6 +450,28 @@ describe('commit program', () => {
       if (step.action.type === 'complete-file') expect(snap.focusLineId).toBeNull();
     }
     expect(sawTypedFocus).toBe(true);
+    expect(sawRemovingFocus).toBe(false);
+    const removingSlide = commitSlide({
+      files: [
+        file({
+          path: 'src/remove.ts',
+          oldContent: 'keep one\n  old one\n  old two\nkeep two\n',
+          newContent: 'keep one\nkeep two\n',
+        }),
+      ],
+      treeBefore: ['src/remove.ts'],
+      treeAfter: ['src/remove.ts'],
+    });
+    const removingProgram = buildCommitProgram(removingSlide);
+    let removingSnap = removingProgram.initial as CommitSnapshot;
+    for (const step of removingProgram.steps) {
+      if (!step.action) continue;
+      removingSnap = applyProgramAction(removingSlide, removingSnap, step.action) as CommitSnapshot;
+      if (step.action.type === 'mark-remove') {
+        expect(removingSnap.focusLineId).toBe(removingSnap.lines[step.action.index]?.id ?? null);
+        sawRemovingFocus = true;
+      }
+    }
     expect(sawRemovingFocus).toBe(true);
   });
 
@@ -555,6 +573,120 @@ describe('commit program', () => {
     expect(snap.cursorLineId).toBeNull();
     expect(snap.cursorIndex).toBeNull();
     expect(normalized(snap)).toEqual(normalized(program.final));
+  });
+
+  it('edits from the indentation column instead of deleting and retyping unchanged indent', () => {
+    const same = planLineMorph('    const value = old;', '    const value = new;');
+    expect(same.prefix).toBe('    const value = '.length);
+    expect(same.oldMiddle).toEqual(Array.from('old'));
+    expect(same.newMiddle).toEqual(Array.from('new'));
+
+    const deeper = planLineMorph('    call();', '        run();');
+    expect(deeper.prefix).toBe(4);
+    expect(deeper.oldMiddle).toEqual(Array.from('call'));
+    expect(deeper.newMiddle).toEqual(Array.from('    run'));
+
+    const shallower = planLineMorph('        run();', '    call();');
+    expect(shallower.prefix).toBe(4);
+    expect(shallower.oldMiddle).toEqual(Array.from('    run'));
+    expect(shallower.newMiddle).toEqual(Array.from('call'));
+  });
+
+  it('edits paired lines in place for mixed-size blocks and keeps shared indentation', () => {
+    const mixed = commitSlide({
+      files: [
+        file({
+          path: 'src/work.ts',
+          oldContent: [
+            'function work() {',
+            '    const oldValue = compute(a);',
+            '    return oldValue;',
+            '}',
+            '',
+          ].join('\n'),
+          newContent: [
+            'function work() {',
+            '    if (ready) {',
+            '        const newValue = compute(a);',
+            '        return newValue;',
+            '    }',
+            '    return 0;',
+            '}',
+            '',
+          ].join('\n'),
+        }),
+      ],
+      treeBefore: ['src/work.ts'],
+      treeAfter: ['src/work.ts'],
+      pauseMode: 'hunk',
+    });
+    const program = buildCommitProgram(mixed);
+    const actions = program.steps.flatMap((step) => (step.action ? [step.action] : []));
+    const typedOn = (lineId: string) =>
+      actions
+        .flatMap((action) => (action.type === 'type-char' && action.lineId === lineId ? [action.char] : []))
+        .join('');
+    const deletePositions = (lineId: string) =>
+      actions.flatMap((action) =>
+        action.type === 'delete-char' && action.lineId === lineId && typeof action.at === 'number' ? [action.at] : [],
+      );
+
+    // Old line 1 -> new line 1: same indentation, change only from column 4.
+    expect(typedOn('o1')).toBe('if (ready) {');
+    expect(deletePositions('o1').every((at) => at >= 4)).toBe(true);
+    // Old line 2 -> new line 2: the old 4-space indent stays; delete the old
+    // statement, then type the 4 extra indent spaces + the new statement.
+    expect(typedOn('o2')).toBe('    const newValue = compute(a)');
+    expect(deletePositions('o2').every((at) => at >= 4)).toBe(true);
+    expect(actions.filter((action) => action.type === 'insert-line').map((action) => action.lineId)).toEqual([
+      'n3',
+      'n4',
+      'n5',
+    ]);
+    expect(actions.some((action) => action.type === 'mark-remove' || action.type === 'remove-lines')).toBe(false);
+    expect(normalized(run(mixed).snapshot)).toEqual(normalized(program.final));
+  });
+
+  it('aligns hunk pauses and hunk numbering with the displayed change blocks', () => {
+    const oldLines = Array.from({ length: 20 }, (_, i) => `const line${i} = ${i};`);
+    const newLines = oldLines.slice();
+    newLines[2] = 'const line2 = 200;';
+    newLines[8] = 'const line8 = 800;';
+    const diff = computeFileDiff(`${oldLines.join('\n')}\n`, `${newLines.join('\n')}\n`);
+    // The 5 unchanged lines are close enough for one unified diff hunk...
+    expect(diff.blocks).toHaveLength(2);
+    expect(diff.hunks).toHaveLength(1);
+    const merged = commitSlide({
+      files: [
+        file({
+          path: 'src/merged.ts',
+          oldContent: `${oldLines.join('\n')}\n`,
+          newContent: `${newLines.join('\n')}\n`,
+        }),
+      ],
+      treeBefore: ['src/merged.ts'],
+      treeAfter: ['src/merged.ts'],
+      pauseMode: 'hunk',
+    });
+    const program = buildCommitProgram(merged);
+    // ...but animation focus, numbering and pauses all use the two visible blocks.
+    const focusIndexes: number[] = [];
+    const focusNumbers: number[][] = [];
+    program.steps.forEach((step, index) => {
+      if (step.action?.type !== 'focus-hunk') return;
+      focusIndexes.push(index);
+      focusNumbers.push([step.action.hunk.index, step.action.hunk.total]);
+    });
+    expect(focusNumbers).toEqual([
+      [0, 2],
+      [1, 2],
+    ]);
+    const hunkWaitIndexes = program.steps.flatMap((step, index) => (step.waitKind === 'hunk' ? [index] : []));
+    expect(hunkWaitIndexes).toHaveLength(2);
+    expect(hunkWaitIndexes[0]).toBeGreaterThan(focusIndexes[0]);
+    expect(hunkWaitIndexes[0]).toBeLessThan(focusIndexes[1]);
+    expect(hunkWaitIndexes[1]).toBeGreaterThan(focusIndexes[1]);
+    expect(normalized(run(merged).snapshot)).toEqual(normalized(program.final));
   });
 
   it('offers adjustable deletion speed and block vs character-by-character deletion', () => {

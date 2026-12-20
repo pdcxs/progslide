@@ -144,10 +144,18 @@ function makeSmartRepo() {
   git('config', 'user.email', 'edit@example.com');
   git('config', 'core.autocrlf', 'false');
   const filePath = path.join(SMART_REPO, 'src', 'demo.txt');
-  fs.writeFileSync(filePath, 'word\ncontext one\ncontext two\ncontext three\nremove me\ntail\n', 'utf8');
+  fs.writeFileSync(
+    filePath,
+    'word\ncontext one\ncontext two\ncontext three\n    const value = oldCall(alpha);\n    return value;\ncontext four\nremove me\ntail\n',
+    'utf8',
+  );
   git('add', '-A');
   git('commit', '-q', '-m', 'chore: seed edit fixture');
-  fs.writeFileSync(filePath, 'world\ncontext one\ncontext two\ncontext three\ntail\n', 'utf8');
+  fs.writeFileSync(
+    filePath,
+    'world\ncontext one\ncontext two\ncontext three\n    const value = newCall(alpha);\n    if (value > 0) {\n        return value;\n    }\ncontext four\ntail\n',
+    'utf8',
+  );
   git('add', '-A');
   git('commit', '-q', '-m', 'feat: fix a word and remove a line');
 }
@@ -848,7 +856,8 @@ try {
   });
   assert.ok(parseFloat(focusMetrics.fontSize) >= 16, `current hunk code should be enlarged, got ${focusMetrics.fontSize}`);
   assert.ok(focusMetrics.visible, 'focused line should be scrolled into view');
-  assert.match(focusMetrics.chip, /聚焦 Hunk 1\/1/);
+  // main.rs has two visible change blocks (previously merged into one unified hunk).
+  assert.match(focusMetrics.chip, /聚焦 Hunk [12]\/2/);
   assert.ok(focusMetrics.text.length > 0);
   await page.locator('.preview-main-btn').click(); // manual pause
   await page.waitForFunction(() => document.querySelector('.preview-step-label')?.textContent?.includes('已暂停'));
@@ -2052,7 +2061,7 @@ try {
   assert.match(await page.locator('.inspector .segmented[aria-label="删除方式"] button.is-active').innerText(), /逐字删除/);
 
   await page.evaluate(() => {
-    const state = { wordTexts: [], removingLengths: [], caretSamples: [] };
+    const state = { wordTexts: [], removingLengths: [], caretSamples: [], indentTexts: [] };
     window.__editCheck = state;
     let active = false;
     const tick = () => {
@@ -2061,6 +2070,8 @@ try {
         const rows = [...document.querySelectorAll('.editor-stage-frame .code-line')];
         const first = rows[0]?.querySelector('.code-text')?.textContent ?? null;
         if (first !== null && state.wordTexts[state.wordTexts.length - 1] !== first) state.wordTexts.push(first);
+        const indented = rows[4]?.querySelector('.code-text')?.textContent ?? null;
+        if (indented !== null && state.indentTexts[state.indentTexts.length - 1] !== indented) state.indentTexts.push(indented);
         const removing = rows.find((row) => row.classList.contains('ln-removing'));
         if (removing) {
           const text = removing.querySelector('.code-text')?.textContent ?? '';
@@ -2092,6 +2103,10 @@ try {
     20000,
   );
   assert.ok(editGates.length >= 1);
+  assert.ok(
+    editGates.filter((label) => label.includes('按 Hunk')).length >= 2,
+    `each visible hunk block should get its own hunk pause: ${JSON.stringify(editGates)}`,
+  );
   const editResult = await page.evaluate(() => window.__editCheck);
   const wordStates = [...new Set(editResult.wordTexts)];
   assert.deepEqual(
@@ -2119,12 +2134,30 @@ try {
     }),
     `backspace caret should follow the shortening line end: ${JSON.stringify(editResult.caretSamples)}`,
   );
+  assert.equal(editResult.indentTexts[0], '    const value = oldCall(alpha);');
+  assert.equal(editResult.indentTexts[editResult.indentTexts.length - 1], '    const value = newCall(alpha);');
+  assert.ok(editResult.indentTexts.length > 2, 'the indented line should be edited in place with intermediate states');
+  assert.ok(
+    editResult.indentTexts.every((text) => text.startsWith('    const ')),
+    `shared indentation must stay untouched while the code changes: ${JSON.stringify(editResult.indentTexts)}`,
+  );
   assert.deepEqual(
     await page.locator('.editor-stage-frame .code-text').allInnerTexts(),
-    ['world', 'context one', 'context two', 'context three', 'tail'],
+    [
+      'world',
+      'context one',
+      'context two',
+      'context three',
+      '    const value = newCall(alpha);',
+      '    if (value > 0) {',
+      '        return value;',
+      '    }',
+      'context four',
+      'tail',
+    ],
   );
   await page.screenshot({ path: path.join(OUT, '15-smart-edit-and-delete.png') });
-  console.log('✓ word→world animates word → world (one inserted l) with caret after l; backspaced line keeps the caret at its changing end');
+  console.log('✓ smart edits keep indentation, morph edited lines in place, and pause after each displayed hunk block');
 
   await page.locator('.topbar-brand').click();
   await page.waitForSelector('.hub-root');

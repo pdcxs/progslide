@@ -98,7 +98,7 @@ export type CommitAction =
   | { type: 'instant-file'; index: number; lines: DisplayLine[] }
   | { type: 'mark-remove'; index: number; count: number }
   | { type: 'remove-lines'; index: number; count: number }
-  | { type: 'insert-line'; index: number; lineId: string }
+  | { type: 'insert-line'; index: number; lineId: string; initialText?: string }
   | { type: 'type-char'; lineId: string; char: string; at?: number }
   | { type: 'delete-char'; lineId: string; at?: number }
   | { type: 'begin-line-edit'; lineId: string; column?: number }
@@ -331,8 +331,15 @@ function applyCommitAction(slide: CommitSlide, state: CommitSnapshot, action: Co
     }
     case 'insert-line': {
       const lines = state.lines.slice();
-      lines.splice(action.index, 0, { id: action.lineId, text: '', kind: 'inserted' });
-      return { ...state, lines, cursorLineId: action.lineId, cursorIndex: 0, focusLineId: action.lineId };
+      const initialText = action.initialText ?? '';
+      lines.splice(action.index, 0, { id: action.lineId, text: initialText, kind: 'inserted' });
+      return {
+        ...state,
+        lines,
+        cursorLineId: action.lineId,
+        cursorIndex: Array.from(initialText).length,
+        focusLineId: action.lineId,
+      };
     }
     case 'type-char': {
       const lines = state.lines.slice();
@@ -956,17 +963,21 @@ export function buildCommitProgram(
           }
         }
 
-        // Only truly new lines are inserted blank; lines paired above already
-        // exist in place with their preserved indentation.
+        // Only truly new lines are inserted; lines paired above already exist
+        // in place with their preserved indentation. Like an editor's auto
+        // indent, a new line appears with its leading whitespace already in
+        // place and the animation starts typing at the indentation column.
         for (let li = pairCount; li < block.inserted.length; li++) {
           const newLineIndex = block.newStart + li;
           const lineId = `n${newLineIndex}`;
+          const lineText = block.inserted[li];
+          const indentText = lineText.match(/^[ \t]*/)?.[0] ?? '';
+          const chars = Array.from(lineText.slice(indentText.length));
           steps.push({
             duration: 0,
-            action: { type: 'insert-line', index: at + li, lineId },
+            action: { type: 'insert-line', index: at + li, lineId, initialText: indentText },
             label: '新的一行',
           });
-          const chars = Array.from(block.inserted[li]);
           for (const char of chars) {
             steps.push({ duration: charMs, action: { type: 'type-char', lineId, char } });
           }

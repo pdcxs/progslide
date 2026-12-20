@@ -394,9 +394,17 @@ describe('commit program', () => {
           ),
         0,
       );
-      return total + paired + block.inserted.slice(pairs).reduce((sum, line) => sum + Array.from(line).length, 0);
+      const unpaired = block.inserted
+        .slice(pairs)
+        .reduce((sum, line) => sum + Array.from(line.replace(/^[ \t]*/, '')).length, 0);
+      return total + paired + unpaired;
     }, 0);
-    const expectedChars = expectedChangedChars + Array.from(splitLines(added.newContent).join('')).length;
+    const expectedChars =
+      expectedChangedChars +
+      splitLines(added.newContent).reduce(
+        (sum, line) => sum + Array.from(line.replace(/^[ \t]*/, '')).length,
+        0,
+      );
     expect(typeChars.length).toBe(expectedChars);
     const { snapshot } = run(typedSlide);
     expect(normalized(snapshot)).toEqual(normalized(program.final));
@@ -650,21 +658,73 @@ describe('commit program', () => {
     expect(typedOn('o2').startsWith('    const')).toBe(true);
     expect(deletePositions('o2').every((at) => at >= 4)).toBe(true);
     expect(typePositions('o2').every((at) => at >= 4)).toBe(true);
-    expect(actions.filter((action) => action.type === 'insert-line').map((action) => action.lineId)).toEqual([
-      'n3',
-      'n4',
-      'n5',
-    ]);
+    const insertActions = actions.filter((action) => action.type === 'insert-line');
+    expect(insertActions.map((action) => action.lineId)).toEqual(['n3', 'n4', 'n5']);
+    expect(insertActions.map((action) => action.initialText)).toEqual(['        ', '    ', '    ']);
+    expect(typedOn('n3')).toBe('return newValue;');
+    expect(typedOn('n4')).toBe('}');
+    expect(typedOn('n5')).toBe('return 0;');
     expect(actions.some((action) => action.type === 'mark-remove' || action.type === 'remove-lines')).toBe(false);
     let snap = program.initial as CommitSnapshot;
     const pairTexts = [snap.lines[1].text, snap.lines[2].text];
+    const insertionStates: Record<string, { text: string; cursorIndex: number | null }> = {};
     for (const step of program.steps) {
       if (!step.action) continue;
       snap = applyProgramAction(mixed, snap, step.action) as CommitSnapshot;
       pairTexts.push(snap.lines[1].text, snap.lines[2].text);
+      if (step.action.type === 'insert-line') {
+        insertionStates[step.action.lineId] = {
+          text: snap.lines.find((line) => line.id === step.action?.lineId)?.text ?? '',
+          cursorIndex: snap.cursorIndex,
+        };
+      }
     }
     expect(pairTexts.every((text) => text.startsWith('    '))).toBe(true);
+    expect(insertionStates).toEqual({
+      n3: { text: '        ', cursorIndex: 8 },
+      n4: { text: '    ', cursorIndex: 4 },
+      n5: { text: '    ', cursorIndex: 4 },
+    });
     expect(normalized(run(mixed).snapshot)).toEqual(normalized(program.final));
+  });
+
+  it('auto-indents new lines before typing any code, including tab-indented blocks', () => {
+    const indented = commitSlide({
+      files: [
+        file({
+          path: 'src/autoIndent.ts',
+          oldContent: 'export const start = 0;\n',
+          newContent: 'export const start = 0;\n\tif (ready) {\n\t\twork();\n\t}\n',
+        }),
+      ],
+      treeBefore: ['src/autoIndent.ts'],
+      treeAfter: ['src/autoIndent.ts'],
+      typingSpeed: 20,
+      pauseMode: 'hunk',
+    });
+    const program = buildCommitProgram(indented);
+    const inserts = program.steps.flatMap((step) =>
+      step.action?.type === 'insert-line' ? [step.action] : [],
+    );
+    expect(inserts.map((action) => action.initialText)).toEqual(['\t', '\t\t', '\t']);
+    expect(
+      inserts.map((action) =>
+        program.steps
+          .flatMap((step) => (step.action?.type === 'type-char' && step.action.lineId === action.lineId ? [step.action.char] : []))
+          .join(''),
+      ),
+    ).toEqual(['if (ready) {', 'work();', '}']);
+    let snap = program.initial as CommitSnapshot;
+    for (const step of program.steps) {
+      if (!step.action) continue;
+      snap = applyProgramAction(indented, snap, step.action) as CommitSnapshot;
+      if (step.action.type === 'insert-line') {
+        const line = snap.lines.find((entry) => entry.id === step.action?.lineId);
+        expect(line?.text).toBe(step.action.initialText);
+        expect(snap.cursorIndex).toBe(Array.from(step.action.initialText ?? '').length);
+      }
+    }
+    expect(normalized(snap)).toEqual(normalized(program.final));
   });
 
   it('rewrites a loop using word-level edits rather than one coarse middle replacement', () => {

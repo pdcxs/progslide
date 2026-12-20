@@ -724,6 +724,58 @@ describe('commit program', () => {
     expect(normalized(run(loopSlide).snapshot)).toEqual(normalized(program.final));
   });
 
+  it('deletes and retypes the complete code when token edits would remove most of the old statement', () => {
+    const oldLine = '    println!("Hello, world!");';
+    const newLine = '    let input = "#...#\\';
+    const oldCodeLength = Array.from(oldLine).length - 4;
+    expect(planLineEdits(oldLine, newLine)).toEqual([
+      { oldStart: 4, oldCount: oldCodeLength, newText: newLine.slice(4) },
+    ]);
+    // A localized word change inside the same call still stays word-level.
+    const smallChange = planLineEdits(oldLine, '    println!("Hello, Rust!");');
+    expect(smallChange).toHaveLength(1);
+    expect(smallChange[0]).toMatchObject({
+      oldStart: Array.from('    println!("Hello, ').length,
+      oldCount: 5,
+      newText: 'Rust',
+    });
+
+    const quoteSlide = commitSlide({
+      files: [
+        file({
+          path: 'src/quote.rs',
+          language: 'rust',
+          oldContent: `${oldLine}\n`,
+          newContent: `${newLine}\n`,
+        }),
+      ],
+      treeBefore: ['src/quote.rs'],
+      treeAfter: ['src/quote.rs'],
+      typingSpeed: 20,
+      pauseMode: 'hunk',
+    });
+    const program = buildCommitProgram(quoteSlide);
+    const actions = program.steps.flatMap((step) => (step.action ? [step.action] : []));
+    expect(actions.filter((action) => action.type === 'delete-char')).toHaveLength(oldCodeLength);
+    expect(actions.filter((action) => action.type === 'type-char')).toHaveLength(Array.from(newLine).length - 4);
+    expect(actions.some((action) => action.type === 'insert-line' || action.type === 'remove-lines')).toBe(false);
+    let snap = program.initial as CommitSnapshot;
+    const states: string[] = [snap.lines[0].text];
+    for (const step of program.steps) {
+      if (!step.action) continue;
+      snap = applyProgramAction(quoteSlide, snap, step.action) as CommitSnapshot;
+      if (states[states.length - 1] !== snap.lines[0].text) states.push(snap.lines[0].text);
+    }
+    // The old statement is completely cleared to the shared indentation before
+    // the first new character is typed; quotes from the old line never survive.
+    const blankStateIndex = states.indexOf('    ');
+    expect(blankStateIndex).toBeGreaterThan(0);
+    expect(states.slice(0, blankStateIndex).every((text) => !text.includes('let'))).toBe(true);
+    expect(states.slice(blankStateIndex + 1).every((text) => !text.includes('println'))).toBe(true);
+    expect(states[states.length - 1]).toBe(newLine);
+    expect(normalized(run(quoteSlide).snapshot)).toEqual(normalized(program.final));
+  });
+
   it('aligns hunk pauses and hunk numbering with the displayed change blocks', () => {
     const oldLines = Array.from({ length: 20 }, (_, i) => `const line${i} = ${i};`);
     const newLines = oldLines.slice();

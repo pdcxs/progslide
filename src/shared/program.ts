@@ -686,6 +686,20 @@ export function planLineEdits(oldText: string, newText: string): LineMorphEdit[]
     }
   }
   flush();
+  // Punctuation such as quotes, parentheses and semicolons often survives a
+  // token diff even when the two statements are unrelated. If the token edits
+  // would delete most of the old code, fall back to one whole-statement edit:
+  // keep only the common indentation, remove the complete old code, then type
+  // the complete new code. The lower bound keeps tiny words/calls word-level
+  // (e.g. call(); -> run(); only changes the callee token).
+  const oldCodeLength = oldChars.length - indent;
+  if (oldCodeLength > 0) {
+    const removedOldChars = edits.reduce((sum, edit) => sum + edit.oldCount, 0);
+    if (removedOldChars >= 8 && removedOldChars / oldCodeLength >= 0.5) {
+      const newCode = newChars.slice(indent).join('');
+      return [{ oldStart: indent, oldCount: oldCodeLength, newText: newCode }];
+    }
+  }
   return edits;
 }
 

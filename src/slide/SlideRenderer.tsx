@@ -103,6 +103,10 @@ export interface SlideRendererProps {
   pageNumberFormat?: string;
   /** Playback speed multiplier from the preview/deck transport. */
   playbackSpeed?: number;
+  /** Scroll position carried over from the previous commit slide when the boundary file matches. */
+  initialCodeScrollTop?: number;
+  /** 0-based line indices whose previous highlight should fade out on the continuity handoff. */
+  initialCodeHighlightLines?: number[];
 }
 
 function pad2(n: number): string {
@@ -137,6 +141,8 @@ export function SlideRenderer({
   showPageNumber = true,
   pageNumberFormat = DEFAULT_PAGE_NUMBER_FORMAT,
   playbackSpeed = 1,
+  initialCodeScrollTop,
+  initialCodeHighlightLines,
 }: SlideRendererProps) {
   const cornerPage = meta.index + 1;
   const cornerTokens =
@@ -161,6 +167,8 @@ export function SlideRenderer({
           playbackSpeed={playbackSpeed}
           hideTopLeft={topLeftHtml.length > 0}
           hideTopRight={topRightHtml.length > 0}
+          initialCodeScrollTop={initialCodeScrollTop}
+          initialCodeHighlightLines={initialCodeHighlightLines}
         />
       );
       break;
@@ -285,6 +293,8 @@ function CommitView({
   playbackSpeed,
   hideTopLeft,
   hideTopRight,
+  initialCodeScrollTop,
+  initialCodeHighlightLines,
 }: {
   slide: CommitSlide;
   snapshot: CommitSnapshot;
@@ -294,8 +304,13 @@ function CommitView({
   playbackSpeed: number;
   hideTopLeft?: boolean;
   hideTopRight?: boolean;
+  initialCodeScrollTop?: number;
+  initialCodeHighlightLines?: number[];
 }) {
   const files = useMemo(() => includedFiles(slide), [slide]);
+  const continuityHighlightRef = useRef<Set<number>>(new Set(initialCodeHighlightLines ?? []));
+  const initialContinuityScrollRef = useRef(initialCodeScrollTop);
+  const continuityScrollAppliedRef = useRef(false);
   const extraFiles = useMemo<ExtraViewFile[]>(() => {
     const excluded: ExtraViewFile[] = slide.files
       .filter((file) => !file.included)
@@ -444,7 +459,15 @@ function CommitView({
       scrollAnimRef.current = null;
     }
     scrollIgnoreUntilRef.current = performance.now() + 90;
-    if (v) v.scrollTop = 0;
+    if (v) {
+      const preserved = initialContinuityScrollRef.current;
+      if (!continuityScrollAppliedRef.current && typeof preserved === 'number') {
+        v.scrollTop = Math.min(Math.max(0, preserved), Math.max(0, v.scrollHeight - v.clientHeight));
+      } else {
+        v.scrollTop = 0;
+      }
+      continuityScrollAppliedRef.current = true;
+    }
   }, [snapshot.activeFileIndex]);
 
   useEffect(
@@ -823,7 +846,7 @@ function CommitView({
                     <div
                       key={line.id}
                       data-line-id={line.id}
-                      className={`code-line ln-${line.kind} ${isCursor ? 'is-cursor' : ''} ${isFocus ? 'is-focus' : ''} ${inHunk ? 'in-focus-hunk' : ''}`}
+                      className={`code-line ln-${line.kind} ${isCursor ? 'is-cursor' : ''} ${isFocus ? 'is-focus' : ''} ${inHunk ? 'in-focus-hunk' : ''} ${continuityHighlightRef.current.has(i) ? 'continuity-fading-highlight' : ''}`}
                     >
                       <span className="code-ln" style={{ width: lineNumberWidth }}>
                         {i + 1}

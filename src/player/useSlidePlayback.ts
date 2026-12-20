@@ -39,6 +39,12 @@ export interface SlidePlayback extends PlaybackView {
   restart: () => void;
   /** Jump back to the previous wait-gate (or slide start) and keep the timeline paused there. */
   previousCheckpoint: () => boolean;
+  /**
+   * While playing: fast-forward the current animation segment, skip its closing
+   * gate, and begin the next animation immediately. Returns true when another
+   * animation segment in this slide started; false when the slide reached done.
+   */
+  skipToNextAnimation: () => boolean;
   skipToFinal: () => void;
 }
 
@@ -244,6 +250,49 @@ export function useSlidePlayback(
     else play();
   }, [pause, play]);
 
+  const skipToNextAnimation = useCallback(() => {
+    const rt = runtimeRef.current;
+    const currentProgram = programRef.current;
+    const steps = currentProgram.steps;
+    if (rt.phase !== 'playing') return false;
+    const startCursor = Math.max(0, rt.cursor);
+    let gate = -1;
+    for (let i = startCursor; i < steps.length; i++) {
+      if (steps[i].waitForUser) {
+        gate = i;
+        break;
+      }
+    }
+    if (gate >= 0) {
+      let next = gate + 1;
+      while (next < steps.length && steps[next].waitForUser) next++;
+      if (next < steps.length) {
+        // The current step's action was already applied when the step began;
+        // apply only the remaining steps of this segment, then enter the first
+        // playable step after the gate without waiting for another Space.
+        let snapshot = rt.snapshot;
+        for (let i = Math.max(0, rt.cursor + 1); i < gate; i++) {
+          const action = steps[i].action;
+          if (action) snapshot = applyProgramAction(slideRef.current, snapshot, action);
+        }
+        rt.snapshot = snapshot;
+        rt.cursor = next;
+        rt.phase = 'playing';
+        rt.remaining = steps[next].duration;
+        const nextAction = steps[next].action;
+        if (nextAction) rt.snapshot = applyProgramAction(slideRef.current, rt.snapshot, nextAction);
+        publish(rt);
+        return true;
+      }
+    }
+    rt.snapshot = currentProgram.final;
+    rt.phase = 'done';
+    rt.cursor = steps.length;
+    rt.remaining = 0;
+    publish(rt);
+    return false;
+  }, [publish]);
+
   const skipToFinal = useCallback(() => {
     const rt = runtimeRef.current;
     if (rt.phase === 'done') return;
@@ -306,6 +355,7 @@ export function useSlidePlayback(
     toggle,
     restart,
     previousCheckpoint,
+    skipToNextAnimation,
     skipToFinal,
   };
 }

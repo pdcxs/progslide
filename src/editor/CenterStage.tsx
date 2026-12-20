@@ -77,7 +77,7 @@ export function CenterStage({
       }
       event.preventDefault();
       const pb = playbackRef.current;
-      if (pb.phase === 'playing') pb.pause();
+      if (pb.phase === 'playing') pb.skipToNextAnimation();
       else if (pb.phase === 'done') pb.restart();
       else pb.play();
     };
@@ -125,7 +125,7 @@ export function CenterStage({
   };
 
   const mainTitle = isPlaying
-    ? '暂停预览（空格或点击画布继续编辑不受影响）'
+    ? '暂停预览（点击按钮；空格跳到下一个动画）'
     : isWaiting
       ? '继续下一段（空格）'
     : isPaused

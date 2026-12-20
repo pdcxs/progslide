@@ -24,7 +24,7 @@ import {
 import type { Project } from '../shared/types';
 import { SLIDE_KIND_LABEL } from '../shared/types';
 import { slideDisplayTitle as getSlideTitle } from '../shared/defaults';
-import { getStaticSnapshot } from '../shared/program';
+import { getStaticSnapshot, includedFiles } from '../shared/program';
 import { themeCssVars } from '../shared/themes';
 import { projectFontCssVars } from '../shared/fonts';
 import { StageFrame } from '../slide/StageFrame';
@@ -60,6 +60,8 @@ export function DeckPlayer({ project, startIndex = 0, onExit, standalone = false
   const slides = project.slides;
   const [index, setIndexRaw] = useState(() => clampIndex(startIndex, slides.length));
   const currentSlide = slides[clampIndex(index, slides.length)] ?? null;
+  const continuityRef = useRef<{ toIndex: number; scrollTop: number; highlightLines: number[] } | null>(null);
+  const pendingAutoStartRef = useRef<number>(-1);
   const playback = useSlidePlayback(
     currentSlide ?? {
       id: '__empty__',
@@ -72,7 +74,7 @@ export function DeckPlayer({ project, startIndex = 0, onExit, standalone = false
     },
     {
       autoplay: true,
-      waitBeforeStart: currentSlide?.startOnSpace === true,
+      waitBeforeStart: currentSlide?.startOnSpace === true && pendingAutoStartRef.current !== index,
       defaults: project.defaults,
     },
   );
@@ -101,15 +103,50 @@ export function DeckPlayer({ project, startIndex = 0, onExit, standalone = false
     }, 3000);
   }, []);
 
+  const prepareContinuity = useCallback(
+    (from: number, target: number) => {
+      const fromSlide = slides[from];
+      const toSlide = slides[target];
+      if (target !== from + 1 || fromSlide?.kind !== 'commit' || toSlide?.kind !== 'commit') {
+        continuityRef.current = null;
+        return;
+      }
+      const fromFiles = includedFiles(fromSlide);
+      const toFiles = includedFiles(toSlide);
+      const last = fromFiles[fromFiles.length - 1];
+      const first = toFiles[0];
+      if (!last || !first || last.path !== first.path) {
+        continuityRef.current = null;
+        return;
+      }
+      const viewport = rootRef.current?.querySelector<HTMLElement>('.code-viewport');
+      if (!viewport) {
+        continuityRef.current = null;
+        return;
+      }
+      const rows = Array.from(viewport.querySelectorAll<HTMLElement>('.code-line'));
+      const highlightLines = rows.flatMap((row, rowIndex) =>
+        row.matches('.ln-inserted, .ln-editing, .is-focus, .in-focus-hunk') ? [rowIndex] : [],
+      );
+      continuityRef.current = { toIndex: target, scrollTop: viewport.scrollTop, highlightLines };
+    },
+    [slides],
+  );
+
   const setIndex = useCallback(
-    (next: number | ((prev: number) => number)) => {
-      setIndexRaw((prev) => {
-        const value = typeof next === 'function' ? next(prev) : next;
-        return clampIndex(value, slides.length);
-      });
+    (next: number | ((prev: number) => number), options?: { autoStart?: boolean }) => {
+      const prev = indexRef.current;
+      const raw = typeof next === 'function' ? next(prev) : next;
+      const value = clampIndex(raw, slides.length);
+      if (value !== prev) {
+        prepareContinuity(prev, value);
+        pendingAutoStartRef.current = options?.autoStart ? value : -1;
+        indexRef.current = value;
+        setIndexRaw(value);
+      }
       wakeUi();
     },
-    [slides.length, wakeUi],
+    [slides.length, wakeUi, prepareContinuity],
   );
 
   const goTo = useCallback(
@@ -133,6 +170,20 @@ export function DeckPlayer({ project, startIndex = 0, onExit, standalone = false
     if (pb.phase !== 'done') pb.skipToFinal();
     else goNext();
   }, [goNext]);
+
+  const skipAnimation = useCallback(() => {
+    const pb = playbackRef.current;
+    if (pb.phase !== 'playing') return;
+    const startedNextSegment = pb.skipToNextAnimation();
+    if (startedNextSegment) return;
+    const nextIndex = indexRef.current + 1;
+    if (nextIndex >= slides.length) return;
+    // Let the just-finished final snapshot paint before capturing the previous
+    // highlight/scroll for a continuous commit-to-commit transition.
+    window.setTimeout(() => {
+      if (indexRef.current + 1 === nextIndex) setIndex(nextIndex, { autoStart: true });
+    }, 0);
+  }, [setIndex, slides.length]);
 
   const toggleFullscreen = useCallback(async () => {
     try {
@@ -171,6 +222,7 @@ export function DeckPlayer({ project, startIndex = 0, onExit, standalone = false
   // Stable ref for the global keyboard listener.
   const keyActions = useRef({
     advance,
+    skipAnimation,
     prev: goPrev,
     togglePlay: () => playbackRef.current.toggle(),
     restart: () => playbackRef.current.restart(),
@@ -184,6 +236,7 @@ export function DeckPlayer({ project, startIndex = 0, onExit, standalone = false
   });
   keyActions.current = {
     advance,
+    skipAnimation,
     prev: goPrev,
     togglePlay: () => playbackRef.current.toggle(),
     restart: () => playbackRef.current.restart(),
@@ -235,6 +288,7 @@ export function DeckPlayer({ project, startIndex = 0, onExit, standalone = false
         case 'Enter':
           e.preventDefault();
           if (playbackRef.current.phase === 'done') actions.advance();
+          else if (playbackRef.current.phase === 'playing') actions.skipAnimation();
           else actions.togglePlay();
           break;
         case 'r':
@@ -284,6 +338,10 @@ export function DeckPlayer({ project, startIndex = 0, onExit, standalone = false
   }, [index, wakeUi]);
 
   useEffect(() => {
+    if (continuityRef.current?.toIndex === index) continuityRef.current = null;
+  }, [index]);
+
+  useEffect(() => {
     if (playback.phase === 'done' || playback.phase === 'paused' || playback.phase === 'waiting') wakeUi();
   }, [playback.phase, wakeUi]);
 
@@ -331,7 +389,7 @@ export function DeckPlayer({ project, startIndex = 0, onExit, standalone = false
   const isWaiting = playback.phase === 'waiting';
   const isWaitingAtStart = isWaiting && playback.cursor < 0;
   const mainTitle = isPlaying
-    ? '暂停（空格）'
+    ? '暂停（点击按钮）；空格跳到下一个动画'
     : isDone
       ? '重播本页（R）'
       : isWaiting
@@ -355,6 +413,7 @@ export function DeckPlayer({ project, startIndex = 0, onExit, standalone = false
 
   const currentKindLabel = SLIDE_KIND_LABEL[currentSlide.kind];
   const currentTitle = getSlideTitle(currentSlide);
+  const continuity = continuityRef.current?.toIndex === index ? continuityRef.current : null;
 
   return (
     <div
@@ -422,6 +481,8 @@ export function DeckPlayer({ project, startIndex = 0, onExit, standalone = false
               defaults={project.defaults}
               fonts={project.fonts}
               fontSizes={project.fontSizes}
+              initialCodeScrollTop={continuity?.scrollTop}
+              initialCodeHighlightLines={continuity?.highlightLines}
               footerText={project.footerText}
               topLeftText={project.topLeftText}
               topRightText={project.topRightText}

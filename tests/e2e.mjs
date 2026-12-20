@@ -1278,12 +1278,6 @@ try {
   await offline.waitForSelector('.deck-phase-dot[data-phase="playing"]');
   await offline.waitForFunction(() => (document.querySelector('.terminal-typed')?.textContent ?? '').includes('cargo'), null, { timeout: 6000 });
   assert.match(await offline.locator('.terminal-typed').innerText(), /cargo/);
-  await offline.keyboard.press('Space'); // pause
-  await offline.waitForSelector('.deck-phase-dot[data-phase="paused"]');
-  const typed1 = await offline.locator('.terminal-typed').innerText();
-  await offline.waitForTimeout(320);
-  const typed2 = await offline.locator('.terminal-typed').innerText();
-  assert.equal(typed1, typed2, 'exported player must pause with Space');
   await offline.evaluate(() => {
     const recorder = { activeFrames: 0, flickerFrames: 0 };
     window.__terminalLineFrames = recorder;
@@ -1297,8 +1291,6 @@ try {
     };
     requestAnimationFrame(tick);
   });
-  await offline.keyboard.press('Space'); // resume
-  await offline.waitForSelector('.deck-phase-dot[data-phase="playing"]');
   // The Pulse terminal slide now plays two commands: first cargo new, then cd pulse.
   await offline.waitForFunction(
     () => {
@@ -2142,6 +2134,144 @@ try {
   await smartCard.locator('.project-delete').click();
   await smartCard.locator('.project-delete.is-confirming').click();
   await page.waitForFunction(() => document.querySelectorAll('.project-card').length === 1);
+
+  // -------------------------------------------------------------------------
+  // 10. Cross-slide continuity + Space skips the current animation and begins
+  //     the next one instead of pausing.
+  // -------------------------------------------------------------------------
+  const fixture = JSON.parse(fs.readFileSync(path.join(ROOT, 'demo', 'demo-project.json'), 'utf8'));
+  const previousCommit = JSON.parse(JSON.stringify(fixture.slides[3]));
+  const nextCommit = JSON.parse(JSON.stringify(fixture.slides[4]));
+  previousCommit.id = 'e2e-continuity-prev';
+  nextCommit.id = 'e2e-continuity-next';
+  // Boundary file: previous slide's last file === next slide's first file.
+  previousCommit.files = ['src/main.rs', 'src/lib.rs', 'src/bucket.rs'].map((filePath) =>
+    previousCommit.files.find((file) => file.path === filePath),
+  );
+  nextCommit.files = ['src/bucket.rs', 'tests/refill.rs'].map((filePath) =>
+    nextCommit.files.find((file) => file.path === filePath),
+  );
+  previousCommit.pauseMode = 'file';
+  previousCommit.typingSpeed = 60;
+  nextCommit.typingSpeed = 60;
+  const continuityProject = {
+    ...fixture,
+    id: 'e2e-continuity',
+    title: 'E2E continuity and Space skip',
+    slides: [previousCommit, nextCommit],
+  };
+  await page.evaluate(async ({ project }) => {
+    const response = await fetch(`/api/projects/${project.id}`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(project),
+    });
+    if (!response.ok) throw new Error(`continuity fixture PUT failed: ${response.status}`);
+  }, { project: continuityProject });
+  await page.goto(`${BASE}/#/editor/e2e-continuity`, { waitUntil: 'networkidle' });
+  await page.waitForSelector('.editor-root');
+  await page.waitForFunction(() => document.querySelectorAll('.story-item').length === 2);
+  await page.locator('.mode-switch button').filter({ hasText: '放映' }).click();
+  await page.waitForSelector('.deck-root');
+  assert.match(await page.locator('.deck-top-count').innerText(), /01\s*\/\s*02/);
+  await page.waitForSelector('.deck-phase-dot[data-phase="waiting"]');
+  await page.keyboard.press('Space');
+  await page.waitForSelector('.deck-phase-dot[data-phase="playing"]');
+  await page.waitForTimeout(260);
+  const beforeSkipTime = await page.locator('.deck-time').innerText();
+  assert.equal(await page.locator('.deck-root .file-tab.is-active .tab-name').innerText(), 'main.rs');
+  await page.keyboard.press('Space'); // playing: finish this animation and auto-start the next file animation
+  await page.waitForSelector('.deck-phase-dot[data-phase="playing"]');
+  assert.equal(await page.locator('.deck-phase-dot[data-phase="paused"]').count(), 0, 'Space during playback must not pause');
+  await page.waitForFunction(() => document.querySelector('.deck-root .file-tab.is-active .tab-name')?.textContent === 'lib.rs');
+  const afterSkipTime = await page.locator('.deck-time').innerText();
+  assert.notEqual(afterSkipTime, beforeSkipTime, 'Space skip should fast-forward the timeline');
+  await page.keyboard.press('ArrowRight'); // finish the remaining files
+  await page.waitForSelector('.deck-phase-dot[data-phase="done"]');
+  await page.waitForFunction(() => document.querySelector('.deck-root .file-tab.is-active .tab-name')?.textContent === 'bucket.rs');
+  await page.waitForTimeout(220);
+  const highlightRows = await page.locator('.deck-root .code-line.ln-inserted').count();
+  assert.ok(highlightRows > 0, 'the first slide final should have green inserted-line highlights');
+  const previousScroll = await page.locator('.deck-root .code-viewport').evaluate((el) => {
+    const max = Math.max(0, el.scrollHeight - el.clientHeight);
+    el.scrollTop = Math.min(90, Math.max(0, max - 2));
+    return { actual: el.scrollTop, max };
+  });
+  assert.ok(previousScroll.max > 20, `boundary file viewport should be scrollable: ${JSON.stringify(previousScroll)}`);
+  assert.ok(previousScroll.actual > 0, 'previous slide should manually sit at a non-zero scroll position');
+  await page.waitForTimeout(140);
+  assert.ok(Math.abs((await page.locator('.deck-root .code-viewport').evaluate((el) => el.scrollTop)) - previousScroll.actual) < 1);
+  await page.evaluate(() => {
+    const recorder = [];
+    window.__handoffRecorder = recorder;
+    const started = performance.now();
+    const tick = () => {
+      const rows = document.querySelectorAll('.deck-root .continuity-fading-highlight');
+      if (rows.length) {
+        recorder.push({
+          t: Math.round(performance.now() - started),
+          opacity: Number(getComputedStyle(rows[0], '::after').opacity),
+          scrollTop: document.querySelector('.deck-root .code-viewport')?.scrollTop ?? -1,
+        });
+      }
+      if (performance.now() - started < 1700) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  await page.keyboard.press('ArrowRight');
+  await page.waitForFunction(() => /02\s*\/\s*02/.test(document.querySelector('.deck-top-count')?.textContent ?? ''));
+  await page.waitForSelector('.deck-phase-dot[data-phase="waiting"]');
+  assert.equal(await page.locator('.deck-root .file-tab.is-active .tab-name').innerText(), 'bucket.rs');
+  const handoff = await page.locator('.deck-root .code-viewport').evaluate((el) => ({
+    scrollTop: el.scrollTop,
+    fading: document.querySelectorAll('.deck-root .continuity-fading-highlight').length,
+  }));
+  assert.ok(Math.abs(handoff.scrollTop - previousScroll.actual) < 1, `continuity must keep the previous scrollTop: ${JSON.stringify({ handoff, previousScroll })}`);
+  assert.equal(handoff.fading, highlightRows, 'the matching boundary file should start with the previous highlight fading out');
+  await page.screenshot({ path: path.join(OUT, '16-continuity-highlight-fade.png') });
+  await page.waitForTimeout(1400);
+  const handoffRecorder = await page.evaluate(() => window.__handoffRecorder);
+  assert.ok(handoffRecorder.length > 4, `highlight fade should be sampled over multiple frames: ${JSON.stringify(handoffRecorder.slice(0, 8))}`);
+  assert.ok(handoffRecorder[0].opacity > 0.5, 'previous highlight should start visible');
+  assert.ok(handoffRecorder[handoffRecorder.length - 1].opacity < 0.2, 'previous highlight should fade to transparent');
+  assert.ok(new Set(handoffRecorder.map((sample) => Math.round(sample.opacity * 20) / 20)).size >= 3, 'highlight must fade gradually');
+  assert.ok(handoffRecorder.every((sample) => Math.abs(sample.scrollTop - previousScroll.actual) < 1), 'scroll must stay put while the highlight fades');
+  await page.evaluate(() => {
+    const recorder = [];
+    window.__continuityScroll = recorder;
+    const started = performance.now();
+    let running = true;
+    window.__stopContinuityScroll = () => { running = false; };
+    const tick = () => {
+      const viewport = document.querySelector('.deck-root .code-viewport');
+      if (viewport) recorder.push({ t: Math.round(performance.now() - started), top: viewport.scrollTop });
+      if (running) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  await page.keyboard.press('Space');
+  await page.waitForSelector('.deck-phase-dot[data-phase="playing"]');
+  await page.waitForTimeout(1550);
+  const scrollRecorder = await page.evaluate(() => {
+    window.__stopContinuityScroll?.();
+    return window.__continuityScroll;
+  });
+  const distinctScrollTops = [];
+  for (const sample of scrollRecorder) {
+    const value = Math.round(sample.top * 10) / 10;
+    if (!distinctScrollTops.includes(value)) distinctScrollTops.push(value);
+  }
+  assert.ok(distinctScrollTops.length >= 4, `the next animation should smoothly scroll to its new target: ${JSON.stringify(distinctScrollTops.slice(0, 24))}`);
+  assert.ok(Math.abs(scrollRecorder[0].top - previousScroll.actual) < 2, 'the next animation should start from the preserved scroll position');
+  assert.ok(Math.abs(scrollRecorder[scrollRecorder.length - 1].top - scrollRecorder[0].top) > 8, 'camera should move from the preserved position toward the new hunk');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.editor-root');
+  await page.evaluate(async () => {
+    await fetch('/api/projects/e2e-continuity', { method: 'DELETE' });
+  });
+  await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+  await page.waitForSelector('.hub-root');
+  console.log('✓ Space skips the current animation into the next; matching commit boundary keeps scroll, fades old highlight, then smoothly scrolls');
 
   assert.deepEqual(errors, [], 'browser console/page errors: ' + errors.join('\n'));
   assert.deepEqual(externalRequests, [], 'offline export requested external URLs');

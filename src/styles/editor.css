@@ -3923,8 +3923,8 @@
   color: #809aa7;
 }
 
-/* Always-visible entry point for the project-wide animation defaults. */
-.btn-animation-settings {
+/* Always-visible entry point for the project-wide settings dialog. */
+.btn-global-settings {
   gap: 6px;
   padding-inline: 10px;
   border-color: rgba(139, 193, 217, 0.2);
@@ -3932,13 +3932,13 @@
   white-space: nowrap;
 }
 
-.btn-animation-settings:hover:not(:disabled) {
+.btn-global-settings:hover:not(:disabled) {
   border-color: rgba(139, 193, 217, 0.4);
   background: rgba(139, 193, 217, 0.08);
   color: #fff;
 }
 
-.animation-settings-mini {
+.global-settings-mini {
   margin-left: 3px;
   padding-left: 7px;
   border-left: 1px solid rgba(139, 193, 217, 0.2);
@@ -3946,11 +3946,12 @@
   font: 500 9px/1.2 var(--font-mono);
 }
 
-.animation-settings-dialog {
-  width: min(94vw, 610px);
+.global-settings-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(96vw, 860px);
   max-height: 92vh;
-  overflow: auto;
-  padding: 24px 26px 20px;
+  overflow: hidden;
   border: 1px solid rgba(171, 202, 190, 0.18);
   border-radius: 18px;
   background:
@@ -3958,145 +3959,133 @@
     #0b1517;
   box-shadow: 0 32px 100px rgba(0, 0, 0, 0.58);
   color: #d6e5df;
+  animation: modal-in 0.27s cubic-bezier(0.2, 0.75, 0.2, 1) both;
 }
 
-.animation-settings-head {
+.global-settings-head {
   display: flex;
+  flex: none;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 16px;
+  gap: 20px;
+  padding: 24px 28px 17px;
+  border-bottom: 1px solid rgba(171, 202, 190, 0.1);
 }
 
-.animation-settings-eyebrow {
+.global-settings-eyebrow {
   color: #72a9c0;
   font: 600 8.5px/1 var(--font-mono);
   letter-spacing: 0.18em;
 }
 
-.animation-settings-head h2 {
+.global-settings-head h2 {
   margin: 8px 0 5px;
   color: #eef7f3;
-  font-size: 22px;
+  font-size: 24px;
   font-weight: 700;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.02em;
 }
 
-.animation-settings-head p {
+.global-settings-head p {
+  max-width: 620px;
   margin: 0;
   color: #8ca49e;
-  font-size: 11px;
+  font-size: 11.5px;
   line-height: 1.6;
 }
 
-.animation-settings-live {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-  margin: 18px 0 15px;
-}
-
-.animation-settings-live > div {
+.global-settings-body {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 10px 12px;
-  border: 1px solid rgba(139, 193, 217, 0.16);
-  border-radius: 10px;
-  background: rgba(139, 193, 217, 0.055);
-}
-
-.animation-settings-live span {
-  color: #94aea9;
-  font-size: 10px;
-}
-
-.animation-settings-live strong {
-  color: #d6edf2;
-  font: 650 22px/1 var(--font-mono);
-  white-space: nowrap;
-}
-
-.animation-settings-live small {
-  color: #8ea9aa;
-  font-size: 9px;
-  font-weight: 500;
-}
-
-.animation-settings-fields {
-  display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 14px;
+  min-height: 0;
+  padding: 18px 28px 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
-.animation-settings-field {
-  padding: 12px 13px 9px;
-  border: 1px solid rgba(171, 202, 190, 0.11);
-  border-radius: 11px;
-  background: rgba(255, 255, 255, 0.018);
+.global-settings-body .theme-panel,
+.global-settings-body .defaults-panel {
+  margin: 0;
+  padding: 16px 16px 14px;
+  border-radius: 14px;
 }
 
-.animation-settings-field .range-control {
-  margin-bottom: 0;
+.global-settings-body .panel-section {
+  margin: 0;
+  padding: 16px 16px 14px;
+  border: 1px solid rgba(171, 202, 190, 0.115);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.022);
 }
 
-.animation-settings-field .ui-field-label {
-  color: #bed3cf;
-  font-size: 11px;
+.global-settings-body .panel-section:first-child {
+  padding-top: 16px;
+  border-top: 1px solid rgba(171, 202, 190, 0.115);
 }
 
-.animation-settings-field > .ui-field-label {
-  display: block;
-  margin-bottom: 7px;
+.global-settings-body .theme-panel-eyebrow {
+  font-size: 8.5px;
 }
 
-.animation-settings-field .segmented {
-  width: 100%;
+.global-settings-body .theme-panel-title {
+  margin-top: 6px;
+  font-size: 14px;
 }
 
-.override-range .segmented {
-  width: 100%;
+.global-settings-body .theme-panel-current {
+  max-width: 260px;
+  font-size: 10.5px;
 }
 
-.animation-settings-field p {
-  margin: 6px 0 0;
-  color: #6f8882;
+.global-settings-body .section-title {
+  font-size: 13px;
+}
+
+.global-settings-body .field-help,
+.global-settings-body .ui-field-hint {
+  font-size: 10.5px;
+}
+
+.global-settings-body .defaults-panel-hint {
   font-size: 10px;
-  line-height: 1.55;
 }
 
-.animation-settings-per-slide-note {
-  margin-top: 15px;
-  padding: 10px 12px;
-  border-left: 2px solid #74b0c4;
-  border-radius: 0 8px 8px 0;
-  background: rgba(139, 193, 217, 0.055);
-  color: #90a8a4;
-  font-size: 10px;
-  line-height: 1.6;
-}
-
-.animation-settings-per-slide-note strong {
-  color: #b9d5da;
-  font-weight: 600;
-}
-
-.animation-settings-foot {
+.global-settings-foot {
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin-top: 17px;
+  gap: 16px;
+  padding: 14px 28px 18px;
+  border-top: 1px solid rgba(171, 202, 190, 0.1);
+  background: rgba(8, 16, 20, 0.72);
 }
 
-.animation-settings-foot span {
+.global-settings-foot span {
   color: #708884;
-  font-size: 10px;
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.global-settings-foot .btn-primary {
+  flex: none;
+  min-width: 88px;
 }
 
 @media (max-width: 1280px) {
-  .animation-settings-mini {
+  .global-settings-mini {
     display: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .global-settings-head,
+  .global-settings-body,
+  .global-settings-foot {
+    padding-left: 18px;
+    padding-right: 18px;
   }
 }
 

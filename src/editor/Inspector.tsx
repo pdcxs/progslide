@@ -109,26 +109,7 @@ export interface InspectorProps {
   slide: Slide;
   index: number;
   total: number;
-  theme: ThemeFamilyId;
-  appearance: Appearance;
-  onThemeChange: (theme: ThemeFamilyId) => void;
-  onAppearanceChange: (appearance: Appearance) => void;
   defaults: AnimationDefaults;
-  onDefaultsChange: (patch: Partial<AnimationDefaults>) => void;
-  fonts?: ProjectFonts;
-  onFontsChange: (patch: Partial<ProjectFonts>) => void;
-  fontSizes?: ProjectFontSizes;
-  onFontSizesChange: (patch: Partial<ProjectFontSizes>) => void;
-  footerText?: string;
-  onFooterTextChange: (footerText: string | undefined) => void;
-  topLeftText?: string;
-  onTopLeftTextChange: (text: string | undefined) => void;
-  topRightText?: string;
-  onTopRightTextChange: (text: string | undefined) => void;
-  showPageNumber?: boolean;
-  onShowPageNumberChange: (show: boolean) => void;
-  pageNumberFormat?: string;
-  onPageNumberFormatChange: (format: string | undefined) => void;
   onChange: (next: Slide) => void;
   onDelete: () => void;
   onDuplicate: () => void;
@@ -143,26 +124,7 @@ export function Inspector({
   slide,
   index,
   total,
-  theme,
-  appearance,
-  onThemeChange,
-  onAppearanceChange,
   defaults,
-  onDefaultsChange,
-  fonts,
-  onFontsChange,
-  fontSizes,
-  onFontSizesChange,
-  footerText,
-  onFooterTextChange,
-  topLeftText,
-  onTopLeftTextChange,
-  topRightText,
-  onTopRightTextChange,
-  showPageNumber,
-  onShowPageNumberChange,
-  pageNumberFormat,
-  onPageNumberFormatChange,
   onChange,
   onDelete,
   onDuplicate,
@@ -209,31 +171,6 @@ export function Inspector({
         <i>第 {index + 1} 页 / 共 {total} 页</i>
       </div>
       <div className="inspector-scroll">
-        <ThemeControls
-          theme={theme}
-          appearance={appearance}
-          onThemeChange={onThemeChange}
-          onAppearanceChange={onAppearanceChange}
-        />
-        <DefaultsControls defaults={defaults} onDefaultsChange={onDefaultsChange} />
-        <FontControls
-          fonts={fonts}
-          onFontsChange={onFontsChange}
-          fontSizes={fontSizes}
-          onFontSizesChange={onFontSizesChange}
-        />
-        <FooterBrandControls
-          footerText={footerText}
-          onFooterTextChange={onFooterTextChange}
-          topLeftText={topLeftText}
-          onTopLeftTextChange={onTopLeftTextChange}
-          topRightText={topRightText}
-          onTopRightTextChange={onTopRightTextChange}
-          showPageNumber={showPageNumber}
-          onShowPageNumberChange={onShowPageNumberChange}
-          pageNumberFormat={pageNumberFormat}
-          onPageNumberFormatChange={onPageNumberFormatChange}
-        />
         <section className="panel-section start-gate-section" aria-label="首段动画设置">
           <div className="focus-lens-row">
             <div>
@@ -280,7 +217,7 @@ export function Inspector({
   );
 }
 
-function ThemeControls({
+export function ThemeControls({
   theme,
   appearance,
   onThemeChange,
@@ -340,7 +277,7 @@ function ThemeControls({
   );
 }
 
-function FontControls({
+export function FontControls({
   fonts,
   onFontsChange,
   fontSizes,
@@ -453,7 +390,7 @@ function FontControls({
   );
 }
 
-function FooterBrandControls({
+export function FooterBrandControls({
   footerText,
   onFooterTextChange,
   topLeftText,
@@ -603,7 +540,7 @@ function FooterBrandControls({
   );
 }
 
-function DefaultsControls({
+export function DefaultsControls({
   defaults,
   onDefaultsChange,
 }: {

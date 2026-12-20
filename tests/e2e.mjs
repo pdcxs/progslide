@@ -200,6 +200,21 @@ async function waitSaved(p) {
   await p.waitForFunction(() => document.querySelector('.save-status')?.classList.contains('status-saved'), null, { timeout: 10000 });
 }
 
+async function openGlobalSettings(p) {
+  const dialog = p.locator('.global-settings-dialog');
+  if (await dialog.count()) return dialog;
+  await p.locator('.btn-global-settings').click();
+  await p.waitForSelector('.global-settings-dialog');
+  return dialog;
+}
+
+async function closeGlobalSettings(p) {
+  const dialog = p.locator('.global-settings-dialog');
+  if (!(await dialog.count())) return;
+  await dialog.locator('.global-settings-foot .btn-primary').click();
+  await p.waitForSelector('.global-settings-dialog', { state: 'detached' });
+}
+
 async function setRangeInput(locator, value) {
   await locator.evaluate((el, v) => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
@@ -268,39 +283,53 @@ try {
   console.log('✓ hub + demo opened');
 
   // -------------------------------------------------------------------------
-  // 1b. Project-wide animation settings: visible in the topbar and adjustable
-  //     from an always-reachable dialog. New projects default to 10 chars/sec.
-  // -------------------------------------------------------------------------
-  assert.match(await page.locator('.btn-animation-settings').innerText(), /动画设置[\s\S]*10 字\/秒[\s\S]*120%/);
+  // 1b. One global settings dialog owns every project-wide setting. The
+  //     per-slide Inspector must not repeat those panels on every PPT page.
+  assert.equal(
+    await page.locator('.inspector .theme-panel, .inspector .fonts-panel, .inspector .footer-brand-panel, .inspector .defaults-panel').count(),
+    0,
+    'project-wide settings should not be repeated inside the per-slide Inspector',
+  );
+  assert.match(await page.locator('.btn-global-settings').innerText(), /全局设置[\s\S]*10 字\/秒[\s\S]*120%/);
+  await openGlobalSettings(page);
+  assert.equal(await page.locator('.global-settings-dialog .theme-panel').count(), 1, 'global dialog contains theme settings');
+  assert.equal(await page.locator('.global-settings-dialog .defaults-panel').count(), 1, 'global dialog contains animation defaults');
+  assert.equal(await page.locator('.global-settings-dialog .fonts-panel').count(), 1, 'global dialog contains font settings');
+  assert.equal(await page.locator('.global-settings-dialog .footer-brand-panel').count(), 1, 'global dialog contains four-corner settings');
   assert.equal(await page.getByLabel('全局打字速度').inputValue(), '10');
+  assert.equal(await page.getByLabel('全局打字速度').getAttribute('min'), '5');
+  assert.equal(await page.getByLabel('全局打字速度').getAttribute('max'), '60');
   assert.equal(await page.getByLabel('全局放大比例').inputValue(), '120');
-  await page.locator('.btn-animation-settings').click();
-  await page.waitForSelector('.animation-settings-dialog');
-  assert.equal(await page.getByLabel('设置弹窗的统一打字速度').inputValue(), '10');
-  assert.equal(await page.getByLabel('设置弹窗的统一打字速度').getAttribute('min'), '5');
-  assert.equal(await page.getByLabel('设置弹窗的统一打字速度').getAttribute('max'), '60');
-  assert.equal(await page.getByLabel('设置弹窗的统一放大比例').inputValue(), '120');
-  assert.equal(await page.getByLabel('设置弹窗的统一删除速度').inputValue(), '20');
+  assert.equal(await page.getByLabel('全局删除速度').inputValue(), '20');
   assert.match(
-    await page.locator('.animation-settings-dialog .segmented[aria-label="设置弹窗的统一删除方式"] button.is-active').innerText(),
+    await page.locator('.global-settings-dialog .segmented[aria-label="全局删除方式"] button.is-active').innerText(),
     /整块删除/,
   );
   await page.waitForTimeout(320);
   await page.screenshot({ path: path.join(OUT, '02-animation-settings.png') });
   // Speed the E2E run up through the real unified control; default was verified above.
-  await setRangeInput(page.getByLabel('设置弹窗的统一打字速度'), 60);
+  await setRangeInput(page.getByLabel('全局打字速度'), 60);
   await page.waitForTimeout(320);
-  assert.match(await page.locator('.btn-animation-settings').innerText(), /60 字\/秒[\s\S]*120%/);
+  assert.match(await page.locator('.btn-global-settings').innerText(), /60 字\/秒[\s\S]*120%/);
   assert.equal(await page.getByLabel('全局打字速度').inputValue(), '60');
-  await page.locator('.animation-settings-dialog .btn-primary').click();
-  await page.waitForSelector('.animation-settings-dialog', { state: 'detached' });
-  await page.waitForTimeout(200);
   assert.equal(await page.getByLabel('全局删除速度').inputValue(), '20');
   assert.match(
-    await page.locator('.inspector .segmented[aria-label="全局删除方式"] button.is-active').innerText(),
+    await page.locator('.global-settings-dialog .segmented[aria-label="全局删除方式"] button.is-active').innerText(),
     /整块删除/,
   );
-  console.log('✓ animation settings dialog: visible topbar entry, default 10 chars/sec, unified speed changed to 60');
+  await closeGlobalSettings(page);
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator('.global-settings-dialog').count(), 0, 'the global settings dialog can be closed after editing');
+  await openGlobalSettings(page);
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.global-settings-dialog', { state: 'detached' });
+  await openGlobalSettings(page);
+  await page.locator('.global-settings-dialog .modal-close').click();
+  await page.waitForSelector('.global-settings-dialog', { state: 'detached' });
+  await openGlobalSettings(page);
+  await page.locator('.global-settings-backdrop').click({ position: { x: 4, y: 4 } });
+  await page.waitForSelector('.global-settings-dialog', { state: 'detached' });
+  console.log('✓ global settings dialog: topbar entry, no repeated global panels in Inspector, defaults and unified speed');
 
   // -------------------------------------------------------------------------
   // 2. Commit slide: file tree, tabs, static diff, typewriter preview
@@ -409,6 +438,7 @@ try {
   // Global top-left/top-right text replaces the built-in commit chrome when
   // filled, and supports hash/repo/page tokens; clearing restores the defaults.
   const commitRepoName = await page.locator('.editor-stage-frame .commit-repo').innerText();
+  await openGlobalSettings(page);
   const globalTopLeftInput = page.getByLabel('左上角文字');
   const globalTopRightInput = page.getByLabel('右上角文字');
   await globalTopLeftInput.fill('GLOBAL LEFT · {repo}');
@@ -424,9 +454,11 @@ try {
   assert.equal(await page.locator('.editor-stage-frame .commit-crumb').count(), 1);
   assert.equal(await page.locator('.editor-stage-frame .commit-top-right').count(), 1);
   assert.equal(await page.locator('.editor-stage-frame .ps-corner').count(), 0);
+  await closeGlobalSettings(page);
   console.log('✓ commit top-right corner: default, hash only, custom hash/page tokens + HTML styling, empty and hidden');
 
   // Project fonts: custom UI and code families apply to the slide preview; reset restores built-ins.
+  await openGlobalSettings(page);
   const codeFontInput = page.getByLabel('自定义代码字体');
   const uiFontInput = page.getByLabel('自定义正文字体');
   assert.equal(await codeFontInput.getAttribute('placeholder'), 'JetBrains Mono（默认）');
@@ -448,6 +480,8 @@ try {
   assert.match(customFontStyle?.code ?? '', /Fira Code/);
   assert.match(customFontStyle?.uiVar ?? '', /Inter/);
   assert.match(customFontStyle?.codeVar ?? '', /Fira Code/);
+  await closeGlobalSettings(page);
+  await page.waitForTimeout(160);
   await page.screenshot({ path: path.join(OUT, '02d-custom-fonts.png') });
   // The same project-level code font follows to other slide kinds.
   await items.nth(1).click();
@@ -459,6 +493,7 @@ try {
   await page.waitForTimeout(160);
   // Project font-size baselines: code, UI chrome (file tree/tabs) and
   // Markdown each scale from their own base while headings stay proportional.
+  await openGlobalSettings(page);
   const codeSizeControl = page.getByLabel('项目代码字号');
   const uiSizeControl = page.getByLabel('项目UI字号');
   const markdownSizeControl = page.getByLabel('项目Markdown基准字号');
@@ -469,6 +504,8 @@ try {
   await setRangeInput(uiSizeControl, 15);
   await setRangeInput(markdownSizeControl, 30);
   await page.waitForTimeout(260);
+  await closeGlobalSettings(page);
+  await page.waitForTimeout(120);
   const sizedChrome = await page.evaluate(() => {
     const row = document.querySelector('.editor-stage-frame .code-line:not(.in-focus-hunk)');
     const tab = document.querySelector('.editor-stage-frame .tab-name');
@@ -529,6 +566,7 @@ try {
   await items.nth(3).click();
   await page.waitForFunction(() => document.querySelectorAll('.editor-stage-frame .code-line').length === 28);
   await page.waitForTimeout(160);
+  await openGlobalSettings(page);
   await page.locator('.fonts-panel').getByRole('button', { name: '恢复默认' }).click();
   await page.waitForTimeout(260);
   assert.equal(await codeFontInput.inputValue(), '');
@@ -536,6 +574,8 @@ try {
   assert.equal(await codeSizeControl.inputValue(), '13.5');
   assert.equal(await uiSizeControl.inputValue(), '12');
   assert.equal(await markdownSizeControl.inputValue(), '23');
+  await closeGlobalSettings(page);
+  await page.waitForTimeout(160);
   const resetFontStyle = await page.locator('.editor-stage-frame .code-text').first().evaluate((el) => getComputedStyle(el).fontFamily);
   assert.match(resetFontStyle, /JetBrains Mono/);
   const resetFontSize = await page.locator('.editor-stage-frame .code-line:not(.in-focus-hunk)').first().evaluate((el) => getComputedStyle(el).fontSize);
@@ -544,6 +584,7 @@ try {
 
   // Project-level footer text: replaces the hard-coded {PROGSLIDE label on every
   // non-Canvas slide, supports a custom glyph or plain text, can be hidden, and resets.
+  await openGlobalSettings(page);
   const footerInput = page.getByLabel('左下角页脚文字');
   const footerBrand = page.locator('.editor-stage-frame .ps-footer-brand');
   assert.equal(await footerInput.inputValue(), '{PROGSLIDE');
@@ -553,9 +594,12 @@ try {
   await page.waitForTimeout(180);
   assert.equal(await footerBrand.innerText(), 'My Talk');
   assert.equal(await page.locator('.editor-stage-frame .ps-footer-glyph').count(), 0, 'plain custom footer text needs no forced glyph');
+  await closeGlobalSettings(page);
+  await page.waitForTimeout(120);
   await items.nth(1).click();
   await page.waitForSelector('.editor-stage-frame .terminal-typed');
   assert.equal(await footerBrand.innerText(), 'My Talk', 'footer text is project-wide across slide kinds');
+  await openGlobalSettings(page);
   await footerInput.fill('{E2E STORY');
   await page.waitForTimeout(180);
   assert.equal(await footerBrand.locator('.ps-footer-glyph').count(), 0, 'custom leading braces are no longer auto-colored');
@@ -564,12 +608,15 @@ try {
   await page.waitForTimeout(180);
   assert.equal(await footerBrand.locator('.ps-footer-accent').innerText(), '{');
   assert.equal(await footerBrand.locator('.ps-footer-brand-text').innerText(), '{E2E STORY');
+  await closeGlobalSettings(page);
+  await page.waitForTimeout(120);
   await page.screenshot({ path: path.join(OUT, '02e-custom-footer.png') });
   await items.nth(5).click();
   await page.waitForSelector('.editor-stage-frame .canvas-embed iframe');
   assert.equal(await page.locator('.editor-stage-frame .ps-footer').count(), 1, 'Canvas slides now receive the project footer');
   assert.equal(await footerBrand.locator('.ps-footer-brand-text').innerText(), '{E2E STORY');
   assert.equal((await page.locator('.editor-stage-frame .ps-footer-index').innerText()).replace(/\s+/g, ' ').trim(), '06 / 07');
+  await openGlobalSettings(page);
   const topLeftInput = page.getByLabel('左上角文字');
   const topRightInput = page.getByLabel('右上角文字');
   assert.equal(await topLeftInput.inputValue(), '');
@@ -579,7 +626,10 @@ try {
   await page.waitForTimeout(180);
   assert.equal((await page.locator('.editor-stage-frame .ps-corner-top-left').innerText()).trim(), 'TL · 6');
   assert.equal((await page.locator('.editor-stage-frame .ps-corner-top-right').innerText()).trim(), 'TR · 06');
+  await closeGlobalSettings(page);
+  await page.waitForTimeout(120);
   await page.screenshot({ path: path.join(OUT, '02h-canvas-four-corners.png') });
+  await openGlobalSettings(page);
   await footerInput.fill('');
   await page.waitForTimeout(160);
   assert.equal(await page.locator('.editor-stage-frame .ps-footer-brand').count(), 0, 'clearing the footer text hides the left label');
@@ -589,6 +639,8 @@ try {
   assert.equal(await footerInput.inputValue(), '{PROGSLIDE');
   assert.equal(await topLeftInput.inputValue(), '');
   assert.equal(await topRightInput.inputValue(), '');
+  await closeGlobalSettings(page);
+  await page.waitForTimeout(120);
   assert.equal(await page.locator('.editor-stage-frame .ps-corner').count(), 0);
   await items.nth(3).click();
   await page.waitForFunction(() => document.querySelectorAll('.editor-stage-frame .code-line').length === 28);
@@ -596,6 +648,7 @@ try {
 
   // Page-number style: a project-level template with {page}/{total} tokens,
   // presets, padded numbers, custom Chinese text, and a show/hide toggle.
+  await openGlobalSettings(page);
   const pageStyleInput = page.getByLabel('右下角页码样式');
   const pageNumberToggle = page.getByLabel('显示右下角页码');
   const footerIndex = page.locator('.editor-stage-frame .ps-footer-index');
@@ -626,6 +679,8 @@ try {
   assert.equal(styledPageColor, 'rgb(105, 219, 232)', 'page-number HTML inline style should apply');
   await pageStyleInput.fill('第 {page} 页 / 共 {total} 页');
   await page.waitForTimeout(160);
+  await closeGlobalSettings(page);
+  await page.waitForTimeout(120);
   console.log('✓ project page number supports templates, presets, padding, custom wording and show/hide');
 
   // Eyebrow above text-slide titles is per-slide editable with layout defaults,
@@ -637,6 +692,7 @@ try {
   assert.equal((await page.locator('.editor-stage-frame .eyebrow-line').innerText()).trim(), 'A NOTE');
   assert.equal((await footerIndex.innerText()).trim(), '第 7 页 / 共 7 页', 'custom page-number style is project-wide');
   // With the left footer empty, the page number must stay pinned to the right edge.
+  await openGlobalSettings(page);
   await footerInput.fill('');
   await page.waitForTimeout(160);
   assert.equal(await page.locator('.editor-stage-frame .ps-footer-brand').count(), 0);
@@ -673,6 +729,8 @@ try {
   await footerInput.fill('{PROGSLIDE');
   await page.waitForTimeout(160);
   assert.equal(await page.locator('.editor-stage-frame .ps-footer-glyph').count(), 1);
+  await closeGlobalSettings(page);
+  await page.waitForTimeout(120);
   await eyebrowInput.fill('MY NOTES');
   await page.waitForTimeout(180);
   assert.equal((await page.locator('.editor-stage-frame .eyebrow-line').innerText()).trim(), 'MY NOTES');
@@ -699,14 +757,18 @@ try {
   console.log('✓ text slide eyebrow defaults, custom labels, hidden state and reset work for content and hero layouts');
 
   // Restore all footer defaults before the rest of the demo flows and screenshots.
+  await openGlobalSettings(page);
   await page.locator('.footer-brand-panel').getByRole('button', { name: '恢复默认' }).click();
   await page.waitForTimeout(200);
   assert.equal(await pageStyleInput.inputValue(), '{page:2} / {total:2}');
   assert.equal(await pageNumberToggle.isChecked(), true);
   assert.equal((await footerIndex.innerText()).replace(/\s+/g, ' ').trim(), '01 / 07');
+  assert.equal(await footerInput.inputValue(), '{PROGSLIDE');
+  await closeGlobalSettings(page);
+  await page.waitForTimeout(120);
   await items.nth(3).click();
   await page.waitForFunction(() => document.querySelectorAll('.editor-stage-frame .code-line').length === 28);
-  assert.equal(await footerInput.inputValue(), '{PROGSLIDE');
+  assert.match(await page.locator('.editor-stage-frame .ps-footer-brand-text').innerText(), /PROGSLIDE/);
   assert.equal((await footerIndex.innerText()).replace(/\s+/g, ' ').trim(), '04 / 07');
   console.log('✓ project footer text is customizable, follows all non-Canvas slides, can be hidden and reset');
 
@@ -889,12 +951,13 @@ try {
   // 2b. Project theme: every family in both dark and light variants
   // -------------------------------------------------------------------------
   const themeIds = ['progslide', 'tokyo-night', 'catppuccin', 'solarized', 'github', 'one', 'dracula', 'nord', 'rose-pine', 'monokai'];
+  await openGlobalSettings(page);
   const themeSelect = page.getByLabel('项目配色主题');
   for (const id of themeIds) {
     await themeSelect.selectOption(id);
     for (const look of ['dark', 'light']) {
       await page
-        .locator('.inspector .segmented[aria-label="明暗外观"] button')
+        .locator('.global-settings-dialog .segmented[aria-label="明暗外观"] button')
         .filter({ hasText: look === 'dark' ? '深色' : '浅色' })
         .click();
       await page.waitForTimeout(45);
@@ -915,9 +978,11 @@ try {
     }
   }
   await themeSelect.selectOption('tokyo-night');
-  await page.locator('.inspector .segmented[aria-label="明暗外观"] button').filter({ hasText: '浅色' }).click();
+  await page.locator('.global-settings-dialog .segmented[aria-label="明暗外观"] button').filter({ hasText: '浅色' }).click();
   await page.waitForTimeout(320);
   assert.match(await page.locator('.theme-panel-current').innerText(), /Tokyo Night · Day/);
+  await closeGlobalSettings(page);
+  await page.waitForTimeout(320);
   await page.screenshot({ path: path.join(OUT, '06-editor-tokyo-light.png') });
   await waitSaved(page);
   console.log('✓ 10 theme families × dark/light variants applied live; Tokyo Night Day saved');
@@ -931,8 +996,11 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('.editor-stage-frame .code-line').length === 34);
   assert.equal(await page.getByLabel('录入速度跟随全局').isChecked(), true);
   assert.equal(await page.getByLabel('Hunk 放大比例跟随全局').isChecked(), true);
+  await openGlobalSettings(page);
   assert.equal(await page.getByLabel('全局打字速度').inputValue(), '60');
   assert.equal(await page.getByLabel('全局放大比例').inputValue(), '120');
+  await closeGlobalSettings(page);
+  await page.waitForTimeout(120);
   assert.equal(await page.getByLabel('Hunk 放大比例（百分比）').inputValue(), '120');
   const hunkMetrics = () =>
     page.evaluate(() => {
@@ -1013,6 +1081,7 @@ try {
   // -------------------------------------------------------------------------
   // 2d. Unified typing speed + zoom defaults, with a per-slide override
   // -------------------------------------------------------------------------
+  await openGlobalSettings(page);
   const globalSpeed = page.getByLabel('全局打字速度');
   const globalZoom = page.getByLabel('全局放大比例');
   const totalBeforeSpeed = await page.locator('.preview-time').innerText();
@@ -1026,6 +1095,8 @@ try {
   await page.waitForTimeout(360);
   assert.equal(await globalZoom.inputValue(), '130');
   assert.equal(await page.getByLabel('Hunk 放大比例（百分比）').inputValue(), '130');
+  await closeGlobalSettings(page);
+  await page.waitForTimeout(120);
   await page.locator('.preview-main-btn').click();
   await page.waitForSelector('.editor-stage-frame .code-line.in-focus-hunk', { timeout: 5000 });
   await page.waitForTimeout(240);
@@ -1041,7 +1112,11 @@ try {
   await setRangeInput(zoomOverride, 115);
   await page.waitForTimeout(360);
   assert.equal(await zoomOverride.inputValue(), '115');
+  await openGlobalSettings(page);
+  await page.waitForTimeout(120);
   assert.equal(await globalZoom.inputValue(), '130', 'a per-slide override must not change the global default');
+  await closeGlobalSettings(page);
+  await page.waitForTimeout(120);
   await page.locator('.preview-main-btn').click();
   await page.waitForSelector('.editor-stage-frame .code-line.in-focus-hunk', { timeout: 5000 });
   await page.waitForTimeout(240);
@@ -1055,11 +1130,14 @@ try {
   assert.equal(await page.getByLabel('Hunk 放大比例跟随全局').isChecked(), true);
   assert.equal(await page.getByLabel('Hunk 放大比例（百分比）').inputValue(), '130', 'a following slide picks up the global zoom');
   // Return the shared defaults to their original values for the remaining flows.
+  await openGlobalSettings(page);
   await setRangeInput(globalZoom, 120);
   await setRangeInput(globalSpeed, 60);
   await page.waitForTimeout(360);
   assert.equal(await page.getByLabel('Hunk 放大比例（百分比）').inputValue(), '120');
   await waitSaved(page);
+  await closeGlobalSettings(page);
+  await page.waitForTimeout(120);
   console.log('✓ unified speed/zoom defaults drive following slides; per-slide override stays independent');
 
   // -------------------------------------------------------------------------
@@ -1433,16 +1511,22 @@ try {
   assert.match(await page.locator('.app-toast').innerText(), /已跳过提交[\s\S]*撤销/);
   await page.waitForFunction(() => document.querySelectorAll('.story-item').length === 3);
   assert.equal(await page.locator('.story-item').filter({ hasText: skippedTitle }).count(), 0);
+  await openGlobalSettings(page);
   await page.getByLabel('项目配色主题').selectOption('solarized');
-  await page.locator('.inspector .segmented[aria-label="明暗外观"] button').filter({ hasText: '浅色' }).click();
+  await page.locator('.global-settings-dialog .segmented[aria-label="明暗外观"] button').filter({ hasText: '浅色' }).click();
   await waitSaved(page);
+  await closeGlobalSettings(page);
+  await page.waitForTimeout(120);
   await page.reload({ waitUntil: 'networkidle' });
   await page.waitForSelector('.editor-root');
   await page.waitForFunction(() => document.querySelectorAll('.story-item').length === 3);
   assert.equal(await page.locator('.story-item').filter({ hasText: skippedTitle }).count(), 0);
   assert.equal(await page.locator('.project-title-input').inputValue(), 'E2E 导入项目');
+  await openGlobalSettings(page);
   assert.equal(await page.getByLabel('项目配色主题').inputValue(), 'solarized');
   assert.equal(await page.locator('.ps-slide').getAttribute('data-appearance'), 'light');
+  await closeGlobalSettings(page);
+  await page.waitForTimeout(120);
   console.log('✓ skipped commit stays removed after reload; chosen theme persists');
 
   // Custom text slide with Markdown.
@@ -1471,8 +1555,11 @@ try {
     await page.locator('.inspector .segmented[aria-label="文本逐项出现动画"] button.is-active').innerText(),
     /逐字打字/,
   );
+  await openGlobalSettings(page);
   await setRangeInput(page.getByLabel('全局打字速度'), 10);
   await page.waitForTimeout(220);
+  await closeGlobalSettings(page);
+  await page.waitForTimeout(120);
   await page.getByLabel(/^按空格显示第 2 项：/).check();
   await page.getByLabel(/^按空格显示第 3 项：/).check();
   await page.waitForTimeout(240);
@@ -1598,8 +1685,11 @@ try {
   assert.deepEqual(await page.locator('.editor-stage-frame .md-list li').allInnerTexts(), ['加粗的文字', '以及 行内代码']);
   await page.locator('.preview-stop-btn').click();
   await page.waitForTimeout(160);
+  await openGlobalSettings(page);
   await setRangeInput(page.getByLabel('全局打字速度'), 60);
   await page.waitForTimeout(220);
+  await closeGlobalSettings(page);
+  await page.waitForTimeout(120);
   console.log('✓ text slide: selected list items await Space and reveal by typing or instantly');
 
   // Math formulas: inline $...$ and display $$...$$ both render through KaTeX.
@@ -1682,8 +1772,11 @@ try {
   await page.waitForSelector('.editor-root');
   await page.waitForFunction(() => document.querySelectorAll('.story-item').length === 5);
   assert.equal(await page.locator('.project-title-input').inputValue(), 'E2E 导入项目');
+  await openGlobalSettings(page);
   const solarized = await page.getByLabel('项目配色主题').inputValue();
   assert.equal(solarized, 'solarized');
+  await closeGlobalSettings(page);
+  await page.waitForTimeout(120);
   console.log('✓ Git import, append commits, custom text/canvas, undo, persistence');
 
   // Back to hub; delete the imported test project with the two-click guard.
@@ -1825,12 +1918,12 @@ try {
   assert.match(await page.locator('.editor-stage-frame .file-tab.is-active').innerText(), /long\.ts/);
   await page.screenshot({ path: path.join(OUT, '13b-all-files-tree.png') });
   console.log('✓ 25-file slide: explorer lists all 25 files, only the animated file is opened as a tab');
-  await page.locator('.btn-animation-settings').click();
-  await page.waitForSelector('.animation-settings-dialog');
-  await setRangeInput(page.getByLabel('设置弹窗的统一打字速度'), 60);
+  await page.locator('.btn-global-settings').click();
+  await page.waitForSelector('.global-settings-dialog');
+  await setRangeInput(page.getByLabel('全局打字速度'), 60);
   await page.waitForTimeout(260);
-  await page.locator('.animation-settings-dialog .btn-primary').click();
-  await page.waitForSelector('.animation-settings-dialog', { state: 'detached' });
+  await page.locator('.global-settings-dialog .btn-primary').click();
+  await page.waitForSelector('.global-settings-dialog', { state: 'detached' });
   await page.waitForTimeout(200);
   await page.evaluate(() => {
     const state = {
@@ -2044,18 +2137,18 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('.story-item').length === 1);
   assert.match(await page.locator('.story-item').innerText(), /fix a word and remove a line/);
   // Choose character-by-character deletion and lower its speed from the dialog.
-  await page.locator('.btn-animation-settings').click();
-  await page.waitForSelector('.animation-settings-dialog');
-  assert.equal(await page.getByLabel('设置弹窗的统一删除速度').inputValue(), '20');
-  await setRangeInput(page.getByLabel('设置弹窗的统一删除速度'), 15);
-  await page.locator('.animation-settings-dialog .segmented[aria-label="设置弹窗的统一删除方式"] button').filter({ hasText: '逐字删除' }).click();
+  await page.locator('.btn-global-settings').click();
+  await page.waitForSelector('.global-settings-dialog');
+  assert.equal(await page.getByLabel('全局删除速度').inputValue(), '20');
+  await setRangeInput(page.getByLabel('全局删除速度'), 15);
+  await page.locator('.global-settings-dialog .segmented[aria-label="全局删除方式"] button').filter({ hasText: '逐字删除' }).click();
   await page.waitForTimeout(320);
   assert.match(
-    await page.locator('.animation-settings-dialog .segmented[aria-label="设置弹窗的统一删除方式"] button.is-active').innerText(),
+    await page.locator('.global-settings-dialog .segmented[aria-label="全局删除方式"] button.is-active').innerText(),
     /逐字删除/,
   );
-  await page.locator('.animation-settings-dialog .btn-primary').click();
-  await page.waitForSelector('.animation-settings-dialog', { state: 'detached' });
+  await page.locator('.global-settings-dialog .btn-primary').click();
+  await page.waitForSelector('.global-settings-dialog', { state: 'detached' });
   await page.waitForTimeout(200);
   assert.equal(await page.getByLabel('删除速度（字符每秒）').inputValue(), '15');
   assert.match(await page.locator('.inspector .segmented[aria-label="删除方式"] button.is-active').innerText(), /逐字删除/);

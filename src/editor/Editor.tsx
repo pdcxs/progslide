@@ -20,10 +20,8 @@ import {
   SlidersHorizontal,
   Terminal,
   Type,
-  X,
 } from 'lucide-react';
-import type { AnimationDefaults, DeleteMode, Project, ProjectFonts, ProjectFontSizes, Slide, SlideKind, CommitSlide } from '../shared/types';
-import { DELETE_MODE_LABEL } from '../shared/types';
+import type { AnimationDefaults, Project, ProjectFonts, ProjectFontSizes, Slide, SlideKind, CommitSlide } from '../shared/types';
 import type { Appearance, ThemeFamilyId } from '../shared/themes';
 import { createNewSlide, uid } from '../shared/defaults';
 import { contextFilesFromPayload, normalizeProject } from '../shared/importing';
@@ -34,8 +32,8 @@ import { Brand } from './Hub';
 import { Storyboard } from './Storyboard';
 import { CenterStage } from './CenterStage';
 import { Inspector } from './Inspector';
+import { GlobalSettingsDialog } from './GlobalSettingsDialog';
 import { ImportDialog, type ImportResult } from './ImportDialog';
-import { RangeControl, Segmented } from './controls';
 
 type SaveStatus = 'saved' | 'dirty' | 'saving' | 'error';
 
@@ -149,7 +147,7 @@ export function Editor({
   const [saveError, setSaveError] = useState('');
   const [presenting, setPresenting] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
-  const [animationSettingsOpen, setAnimationSettingsOpen] = useState(false);
+  const [globalSettingsOpen, setGlobalSettingsOpen] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
 
   const latestRef = useRef<Project | null>(null);
@@ -217,16 +215,16 @@ export function Editor({
   }, [toast]);
 
   useEffect(() => {
-    if (!animationSettingsOpen) return;
+    if (!globalSettingsOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.stopPropagation();
-        setAnimationSettingsOpen(false);
+        setGlobalSettingsOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [animationSettingsOpen]);
+  }, [globalSettingsOpen]);
 
   const persist = useCallback(async (p: Project, rev: number): Promise<boolean> => {
     setSaveStatus('saving');
@@ -671,14 +669,15 @@ export function Editor({
         <div className="topbar-right">
           <button
             type="button"
-            className="btn btn-animation-settings"
-            onClick={() => setAnimationSettingsOpen(true)}
-            title="统一设置打字速度和 Hunk 放大比例"
+            className="btn btn-global-settings"
+            onClick={() => setGlobalSettingsOpen(true)}
+            title="打开全局设置：主题、统一动画默认、字体字号与四角信息"
             aria-haspopup="dialog"
+            aria-expanded={globalSettingsOpen}
           >
             <SlidersHorizontal size={15} />
-            动画设置
-            <span className="animation-settings-mini">
+            全局设置
+            <span className="global-settings-mini">
               {project.defaults.typingSpeed} 字/秒 · {Math.round(project.defaults.zoomScale * 100)}%
             </span>
           </button>
@@ -727,26 +726,7 @@ export function Editor({
               slide={selectedSlide}
               index={selectedIndex}
               total={project.slides.length}
-              theme={project.theme}
-              appearance={project.appearance}
               defaults={project.defaults}
-              onThemeChange={updateTheme}
-              onAppearanceChange={updateAppearance}
-              onDefaultsChange={updateDefaults}
-              fonts={project.fonts}
-              onFontsChange={updateFonts}
-              fontSizes={project.fontSizes}
-              onFontSizesChange={updateFontSizes}
-              footerText={project.footerText}
-              onFooterTextChange={updateFooterText}
-              topLeftText={project.topLeftText}
-              onTopLeftTextChange={updateTopLeftText}
-              topRightText={project.topRightText}
-              onTopRightTextChange={updateTopRightText}
-              showPageNumber={project.showPageNumber}
-              onShowPageNumberChange={updateShowPageNumber}
-              pageNumberFormat={project.pageNumberFormat}
-              onPageNumberFormatChange={updatePageNumberFormat}
               onChange={updateSlide}
               onDelete={() => {
                 if (selectedSlide.kind === 'commit') {
@@ -791,116 +771,30 @@ export function Editor({
         />
       )}
 
-      {animationSettingsOpen && (
-        <div
-          className="modal-backdrop animation-settings-backdrop"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setAnimationSettingsOpen(false);
-          }}
-        >
-          <div
-            className="animation-settings-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="animation-settings-title"
-          >
-            <header className="animation-settings-head">
-              <div>
-                <div className="animation-settings-eyebrow">PROJECT ANIMATION</div>
-                <h2 id="animation-settings-title">统一动画设置</h2>
-                <p>这里修改所有「跟随全局」的页；单页覆盖在右侧属性面板中。</p>
-              </div>
-              <button
-                type="button"
-                className="modal-close"
-                onClick={() => setAnimationSettingsOpen(false)}
-                aria-label="关闭动画设置"
-              >
-                <X size={18} />
-              </button>
-            </header>
-            <div className="animation-settings-live">
-              <div>
-                <span>统一打字速度</span>
-                <strong>
-                  {project.defaults.typingSpeed}
-                  <small> 字符/秒</small>
-                </strong>
-              </div>
-              <div>
-                <span>统一 Hunk 放大比例</span>
-                <strong>
-                  {Math.round(project.defaults.zoomScale * 100)}
-                  <small> %</small>
-                </strong>
-              </div>
-            </div>
-            <div className="animation-settings-fields">
-              <div className="animation-settings-field">
-                <RangeControl
-                  label="统一打字速度"
-                  value={project.defaults.typingSpeed}
-                  min={5}
-                  max={60}
-                  step={1}
-                  onChange={(value) => updateDefaults({ typingSpeed: value })}
-                  display={`${project.defaults.typingSpeed} 字符/秒`}
-                  ariaLabel="设置弹窗的统一打字速度"
-                />
-                <p>默认 10 字符/秒。适用于跟随全局的提交逐字录入和终端键入。</p>
-              </div>
-              <div className="animation-settings-field">
-                <RangeControl
-                  label="统一 Hunk 放大比例"
-                  value={Math.round(project.defaults.zoomScale * 100)}
-                  min={100}
-                  max={180}
-                  step={5}
-                  onChange={(value) => updateDefaults({ zoomScale: value / 100 })}
-                  display={`${Math.round(project.defaults.zoomScale * 100)}%`}
-                  ariaLabel="设置弹窗的统一放大比例"
-                />
-                <p>只放大当前 Hunk 内的代码；其他 Hunk 和其余代码保持正常字号。</p>
-              </div>
-              <div className="animation-settings-field">
-                <RangeControl
-                  label="统一删除速度"
-                  value={project.defaults.deleteSpeed}
-                  min={10}
-                  max={160}
-                  step={1}
-                  onChange={(value) => updateDefaults({ deleteSpeed: value })}
-                  display={`${project.defaults.deleteSpeed} 字符/秒`}
-                  ariaLabel="设置弹窗的统一删除速度"
-                />
-                <p>逐字删除时每个字符的退格速度；整块删除时控制标记和移除的动画快慢。</p>
-              </div>
-              <div className="animation-settings-field">
-                <span className="ui-field-label">统一删除方式</span>
-                <Segmented<DeleteMode>
-                  value={project.defaults.deleteMode}
-                  onChange={(value) => updateDefaults({ deleteMode: value })}
-                  ariaLabel="设置弹窗的统一删除方式"
-                  options={[
-                    { value: 'block', label: DELETE_MODE_LABEL.block, title: '先标记旧行，再整块移除' },
-                    { value: 'typing', label: DELETE_MODE_LABEL.typing, title: '从行尾逐字符退格再移除' },
-                  ]}
-                />
-                <p>整块删除保持原来的红色标记 + 移除效果；逐字删除会从行尾开始逐个退格。等行数的替换行会先做字符级比较，只改动差异字符。</p>
-              </div>
-            </div>
-            <div className="animation-settings-per-slide-note">
-              <strong>单独设置某一页：</strong>
-              在右侧属性面板选择幻灯片 →「录入速度」/「Hunk 放大比例」→ 关闭「跟随全局」。
-            </div>
-            <footer className="animation-settings-foot">
-              <span>修改会立即生效并自动保存。</span>
-              <button type="button" className="btn btn-primary" onClick={() => setAnimationSettingsOpen(false)}>
-                完成
-              </button>
-            </footer>
-          </div>
-        </div>
+      {globalSettingsOpen && (
+        <GlobalSettingsDialog
+          theme={project.theme}
+          appearance={project.appearance}
+          onThemeChange={updateTheme}
+          onAppearanceChange={updateAppearance}
+          defaults={project.defaults}
+          onDefaultsChange={updateDefaults}
+          fonts={project.fonts}
+          onFontsChange={updateFonts}
+          fontSizes={project.fontSizes}
+          onFontSizesChange={updateFontSizes}
+          footerText={project.footerText}
+          onFooterTextChange={updateFooterText}
+          topLeftText={project.topLeftText}
+          onTopLeftTextChange={updateTopLeftText}
+          topRightText={project.topRightText}
+          onTopRightTextChange={updateTopRightText}
+          showPageNumber={project.showPageNumber}
+          onShowPageNumberChange={updateShowPageNumber}
+          pageNumberFormat={project.pageNumberFormat}
+          onPageNumberFormatChange={updatePageNumberFormat}
+          onClose={() => setGlobalSettingsOpen(false)}
+        />
       )}
 
       {toast && (

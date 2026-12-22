@@ -1183,14 +1183,54 @@ try {
   await page.locator('.inspector .segmented[aria-label="交互断点单位"] button').filter({ hasText: /^文件$/ }).click();
 
   // Included files: toggle off and back on.
-  await page.getByLabel('在演示中包含 src/lib.rs').uncheck();
+  const libInclude = page.getByLabel('在演示中包含 src/lib.rs');
+  await libInclude.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(120);
+  const fileToggleMetrics = () =>
+    page.evaluate(() => {
+      const input = [...document.querySelectorAll('.file-edit-check input')].find(
+        (el) => el.getAttribute('aria-label') === '在演示中包含 src/lib.rs',
+      );
+      const row = input?.closest('.file-edit-row');
+      const scroll = document.querySelector('.inspector-scroll');
+      const ir = input?.getBoundingClientRect();
+      const rr = row?.getBoundingClientRect();
+      return {
+        windowY: window.scrollY,
+        inspectorScrollTop: scroll?.scrollTop ?? 0,
+        rowTop: rr?.top ?? -1,
+        rowBottom: rr?.bottom ?? -1,
+        inputTop: ir?.top ?? -1,
+        inputBottom: ir?.bottom ?? -1,
+        inputWidth: ir?.width ?? 0,
+        inputHeight: ir?.height ?? 0,
+        selectedIndex: [...document.querySelectorAll('.story-item')].indexOf(
+          document.querySelector('.story-item.is-selected'),
+        ),
+      };
+    });
+  const beforeFileToggle = await fileToggleMetrics();
+  await libInclude.uncheck();
   await page.waitForFunction(() => document.querySelectorAll('.editor-stage-frame .file-tab.tab-animated').length === 2);
+  const afterFileToggle = await fileToggleMetrics();
+  assert.equal(afterFileToggle.windowY, beforeFileToggle.windowY, 'toggling a file must not scroll the editor page away');
+  assert.ok(Math.abs(afterFileToggle.inspectorScrollTop - beforeFileToggle.inspectorScrollTop) < 3, 'the inspector must stay at the file list');
+  assert.ok(afterFileToggle.rowTop >= 0 && afterFileToggle.rowBottom <= 900, 'the toggled file row must stay visible in the viewport');
+  assert.ok(afterFileToggle.inputWidth >= 18 && afterFileToggle.inputHeight >= 18, 'the transparent checkbox should cover its visible badge');
+  assert.ok(
+    afterFileToggle.inputTop >= afterFileToggle.rowTop - 1 && afterFileToggle.inputBottom <= afterFileToggle.rowBottom + 1,
+    'the focused checkbox must stay inside its own file row',
+  );
+  assert.equal(afterFileToggle.selectedIndex, beforeFileToggle.selectedIndex, 'the selected slide must not jump after a file toggle');
   // Excluded changes remain in the explorer but are no longer opened as tabs.
   assert.equal(await page.locator('.editor-stage-frame .file-tab').count(), 2);
   assert.equal(await page.locator('.editor-stage-frame .file-tab.tab-extra').count(), 0);
   assert.equal(await page.locator('.explorer .file-leaf').filter({ hasText: 'lib.rs' }).count(), 1);
-  await page.getByLabel('在演示中包含 src/lib.rs').check();
+  await libInclude.check();
   await page.waitForFunction(() => document.querySelectorAll('.editor-stage-frame .file-tab.tab-animated').length === 3);
+  const afterFileRecheck = await fileToggleMetrics();
+  assert.equal(afterFileRecheck.windowY, beforeFileToggle.windowY, 're-including a file must not scroll the editor page away');
+  assert.ok(afterFileRecheck.rowTop >= 0 && afterFileRecheck.rowBottom <= 900);
 
   // Reorder files: lib.rs upward, then back down.
   let libRow = page.locator('.file-edit-row').filter({ hasText: 'lib.rs' });

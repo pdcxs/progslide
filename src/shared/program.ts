@@ -703,8 +703,23 @@ export function planLineEdits(oldText: string, newText: string): LineMorphEdit[]
   if (oldCodeLength > 0) {
     const removedOldChars = edits.reduce((sum, edit) => sum + edit.oldCount, 0);
     if (removedOldChars >= 8 && removedOldChars / oldCodeLength >= 0.5) {
-      const newCode = newChars.slice(indent).join('');
-      return [{ oldStart: indent, oldCount: oldCodeLength, newText: newCode }];
+      // Even when the change is large, don't delete a shared code prefix just
+      // to type it again. Keep the longest common prefix and delete only the
+      // suffix (from the end backwards), then type the new suffix. For example
+      // println!("old ...") -> println!("new ...") keeps println!(".
+      let commonPrefix = 0;
+      while (
+        indent + commonPrefix < oldChars.length &&
+        indent + commonPrefix < newChars.length &&
+        oldChars[indent + commonPrefix] === newChars[indent + commonPrefix]
+      ) {
+        commonPrefix++;
+      }
+      return [{
+        oldStart: indent + commonPrefix,
+        oldCount: oldCodeLength - commonPrefix,
+        newText: newChars.slice(indent + commonPrefix).join(''),
+      }];
     }
   }
   return edits;

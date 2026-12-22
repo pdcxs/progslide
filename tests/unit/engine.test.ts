@@ -836,6 +836,65 @@ describe('commit program', () => {
     expect(normalized(run(quoteSlide).snapshot)).toEqual(normalized(program.final));
   });
 
+  it('keeps a shared prefix when a large change deletes the suffix from the end first', () => {
+    const oldText = 'for (int i = 0; i < n; i++) {';
+    const newText = 'for (auto &entry : totallyDifferentContainer) {';
+    const edits = planLineEdits(oldText, newText);
+    expect(edits).toEqual([
+      {
+        oldStart: Array.from('for (').length,
+        oldCount: Array.from(oldText).length - Array.from('for (').length,
+        newText: newText.slice(Array.from('for (').length),
+      },
+    ]);
+
+    const prefixSlide = commitSlide({
+      files: [
+        file({
+          path: 'src/prefix.c',
+          language: 'c',
+          oldContent: `${oldText}\n`,
+          newContent: `${newText}\n`,
+        }),
+      ],
+      treeBefore: ['src/prefix.c'],
+      treeAfter: ['src/prefix.c'],
+      typingSpeed: 20,
+      pauseMode: 'hunk',
+    });
+    const program = buildCommitProgram(prefixSlide);
+    const actions = program.steps.flatMap((step) => (step.action ? [step.action] : []));
+    const deletes = actions.filter((action) => action.type === 'delete-char');
+    const types = actions.filter((action) => action.type === 'type-char');
+    expect(deletes).toHaveLength(Array.from(oldText).length - Array.from('for (').length);
+    expect(types).toHaveLength(Array.from(newText).length - Array.from('for (').length);
+    // Deletes run from the line end backwards; only after reaching the shared
+    // "for (" prefix does the first new suffix character get typed.
+    expect(deletes.map((action) => (action.type === 'delete-char' ? action.at : -1))).toEqual(
+      Array.from({ length: deletes.length }, (_, index) => oldText.length - 1 - index),
+    );
+    let snap = program.initial as CommitSnapshot;
+    const states: string[] = [snap.lines[0].text];
+    let sawPrefixOnly = false;
+    let firstTypedAfterPrefix = false;
+    for (const step of program.steps) {
+      if (!step.action) continue;
+      snap = applyProgramAction(prefixSlide, snap, step.action) as CommitSnapshot;
+      if (states[states.length - 1] !== snap.lines[0].text) states.push(snap.lines[0].text);
+      if (step.action.type === 'type-char') {
+        if (!sawPrefixOnly) throw new Error('typing started before the old suffix was fully removed');
+        firstTypedAfterPrefix = true;
+      }
+      if (snap.lines[0].text === 'for (') sawPrefixOnly = true;
+    }
+    expect(sawPrefixOnly).toBe(true);
+    expect(firstTypedAfterPrefix).toBe(true);
+    expect(states.every((text) => text.startsWith('for ('))).toBe(true);
+    expect(states).toContain('for (');
+    expect(states[states.length - 1]).toBe(newText);
+    expect(normalized(run(prefixSlide).snapshot)).toEqual(normalized(program.final));
+  });
+
   it('aligns hunk pauses and hunk numbering with the displayed change blocks', () => {
     const oldLines = Array.from({ length: 20 }, (_, i) => `const line${i} = ${i};`);
     const newLines = oldLines.slice();

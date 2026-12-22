@@ -383,6 +383,24 @@ try {
   assert.match(partialMeta, /讲解重点：补充令牌顺序/);
   assert.equal(await page.locator('.editor-stage-frame .commit-hash').count(), 1);
   await page.screenshot({ path: path.join(OUT, '02c-commit-meta-custom.png') });
+  // Apply this page's commit-details display settings to every commit slide.
+  await metaSection.getByRole('button', { name: '应用到全部' }).click();
+  await items.nth(2).click();
+  await page.waitForSelector('.editor-stage-frame .commit-meta');
+  const appliedFirstCommit = await page.locator('.editor-stage-frame .commit-meta').innerText();
+  assert.match(appliedFirstCommit, /讲解重点：补充令牌顺序/);
+  assert.ok(!appliedFirstCommit.includes('2026'), 'applied date toggle should hide the date on the first commit');
+  assert.ok(!/\d+\s*个文件/.test(appliedFirstCommit), 'applied file-count toggle should hide the count on the first commit');
+  assert.equal(await page.getByLabel('显示日期').isChecked(), false);
+  assert.equal(await page.getByLabel('显示文件数量').isChecked(), false);
+  assert.equal(await page.getByLabel('提交详情自定义内容').inputValue(), '讲解重点：补充令牌顺序');
+  await items.nth(4).click();
+  await page.waitForSelector('.editor-stage-frame .commit-meta');
+  assert.match(await page.locator('.editor-stage-frame .commit-meta').innerText(), /讲解重点：补充令牌顺序/);
+  assert.equal(await page.getByLabel('显示日期').isChecked(), false, 'applied settings should reach the third commit slide too');
+  await items.nth(3).click();
+  await page.waitForFunction(() => document.querySelectorAll('.editor-stage-frame .code-line').length === 28);
+  assert.equal(await page.getByLabel('提交详情自定义内容').inputValue(), '讲解重点：补充令牌顺序');
   await metaSection.getByRole('button', { name: '全部隐藏' }).click();
   await page.waitForFunction(() => !document.querySelector('.editor-stage-frame .commit-meta') && !document.querySelector('.editor-stage-frame .commit-hash'));
   assert.equal(await page.getByLabel('提交详情自定义内容').inputValue(), '');
@@ -391,7 +409,9 @@ try {
   await page.waitForSelector('.editor-stage-frame .commit-meta');
   assert.equal(await page.locator('.editor-stage-frame .commit-hash').count(), 1);
   assert.match(await page.locator('.editor-stage-frame .commit-meta').innerText(), /林默[\s\S]*2026[\s\S]*个文件[\s\S]*断点/);
-  console.log('✓ commit details: default full row, partial toggles + custom text, hide-all, and restore-all');
+  await metaSection.getByRole('button', { name: '应用到全部' }).click();
+  await page.waitForTimeout(160);
+  console.log('✓ commit details: default full row, partial toggles + custom text, apply-to-all commit slides, hide-all, and restore-all');
 
   // Commit top-right corner: default hash + page, hash-only, custom content
   // with hash/page tokens and safe HTML, or completely hidden.

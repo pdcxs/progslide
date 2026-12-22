@@ -111,6 +111,7 @@ export interface InspectorProps {
   total: number;
   defaults: AnimationDefaults;
   onChange: (next: Slide) => void;
+  onApplyMetaToAll: (metaDisplay: CommitMetaDisplay) => void;
   onDelete: () => void;
   onDuplicate: () => void;
   onMoveUp: () => void;
@@ -126,6 +127,7 @@ export function Inspector({
   total,
   defaults,
   onChange,
+  onApplyMetaToAll,
   onDelete,
   onDuplicate,
   onMoveUp,
@@ -195,6 +197,7 @@ export function Inspector({
             canMergeNext={canMergeNext}
             onMergeNext={onMergeNext}
             onSkipCommit={onDelete}
+            onApplyMetaToAll={onApplyMetaToAll}
           />
         )}
         {slide.kind === 'terminal' && (
@@ -649,6 +652,7 @@ function CommitFields({
   canMergeNext,
   onMergeNext,
   onSkipCommit,
+  onApplyMetaToAll,
 }: {
   slide: CommitSlide;
   defaults: AnimationDefaults;
@@ -657,6 +661,7 @@ function CommitFields({
   canMergeNext: boolean;
   onMergeNext: () => void;
   onSkipCommit: () => void;
+  onApplyMetaToAll: (metaDisplay: CommitMetaDisplay) => void;
 }) {
   const patch = (next: Partial<CommitSlide>) => onChange({ ...slide, ...next });
   const metaDisplay = resolveCommitMetaDisplay(slide);
@@ -755,6 +760,13 @@ function CommitFields({
               }
             >
               全部隐藏
+            </button>
+            <button
+              type="button"
+              onClick={() => onApplyMetaToAll(metaDisplay)}
+              title="把本页的提交详情显示设置（作者、日期、文件数量、提交哈希、断点提示和自定义内容）应用到所有提交幻灯片"
+            >
+              应用到全部
             </button>
           </div>
         </div>

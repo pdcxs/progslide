@@ -21,7 +21,7 @@ import {
   Terminal,
   Type,
 } from 'lucide-react';
-import type { AnimationDefaults, Project, ProjectFonts, ProjectFontSizes, Slide, SlideKind, CommitSlide } from '../shared/types';
+import type { AnimationDefaults, CommitMetaDisplay, Project, ProjectFonts, ProjectFontSizes, Slide, SlideKind, CommitSlide } from '../shared/types';
 import type { Appearance, ThemeFamilyId } from '../shared/themes';
 import { createNewSlide, uid } from '../shared/defaults';
 import { contextFilesFromPayload, normalizeProject } from '../shared/importing';
@@ -340,6 +340,18 @@ export function Editor({
       changeProject((p) => ({
         ...p,
         slides: p.slides.map((s) => (s.id === next.id ? next : s)),
+      }));
+    },
+    [changeProject],
+  );
+
+  const applyCommitMetaToAll = useCallback(
+    (metaDisplay: CommitMetaDisplay) => {
+      changeProject((p) => ({
+        ...p,
+        slides: p.slides.map((slide) =>
+          slide.kind === 'commit' ? { ...slide, metaDisplay: { ...metaDisplay } } : slide,
+        ),
       }));
     },
     [changeProject],
@@ -727,6 +739,7 @@ export function Editor({
               index={selectedIndex}
               total={project.slides.length}
               defaults={project.defaults}
+              onApplyMetaToAll={applyCommitMetaToAll}
               onChange={updateSlide}
               onDelete={() => {
                 if (selectedSlide.kind === 'commit') {
